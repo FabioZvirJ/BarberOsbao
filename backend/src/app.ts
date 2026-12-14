@@ -1,4 +1,6 @@
+import './config/timezone';
 import express from 'express';
+import compression from 'compression';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
@@ -39,10 +41,23 @@ app.use(
   }),
 );
 
-// 3. Limitação de Tamanho de Payload (Anti-DoS)
-app.use(express.json({ limit: '2mb' }));
+// 3. Compressão das respostas (listas JSON encolhem ~70-80%)
+app.use(compression());
 
-// 4. Configuração Estrita de CORS (Sem bypasses de *.github.io ou includes(localhost))
+// 4. Limitação de Tamanho de Payload (Anti-DoS).
+//    Guarda o corpo bruto do webhook do WhatsApp para validar a assinatura da Meta.
+app.use(
+  express.json({
+    limit: '2mb',
+    verify: (req, _res, buf) => {
+      if ((req as any).originalUrl?.startsWith('/webhook/whatsapp')) {
+        (req as any).rawBody = Buffer.from(buf);
+      }
+    },
+  }),
+);
+
+// 5. Configuração Estrita de CORS (Sem bypasses de *.github.io ou includes(localhost))
 const allowedOrigins = [
   'https://fabiozvirj.github.io',
   'http://localhost:3000',
@@ -74,7 +89,9 @@ app.use(
         return callback(null, true);
       }
 
-      return callback(new Error('Bloqueado pela política de CORS'));
+      const corsError: any = new Error('Bloqueado pela política de CORS');
+      corsError.status = 403;
+      return callback(corsError);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
@@ -82,27 +99,29 @@ app.use(
   }),
 );
 
-// 5. Rate Limiting Geral (Anti-Flood / Anti-DoS)
+// 6. Rate Limiting Geral (Anti-Flood / Anti-DoS)
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutos
   max: 500, // máx 500 requisições por IP a cada 15 min
   standardHeaders: true,
   legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test',
   message: { error: 'Muitas requisições originadas deste IP, tente novamente mais tarde.' },
 });
 app.use(apiLimiter);
 
-// 6. Rate Limiting Específico para Autenticação (Anti-Brute Force)
+// 7. Rate Limiting Específico para Autenticação (Anti-Brute Force)
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 20, // máx 20 tentativas de login/registro a cada 15 min
   standardHeaders: true,
   legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test',
   message: { error: 'Muitas tentativas de autenticação. Tente novamente em 15 minutos.' },
 });
 app.use('/auth', authLimiter);
 
-// 7. Registro de Rotas
+// 8. Registro de Rotas
 app.use('/auth', authRoutes);
 app.use('/clients', clientsRoutes);
 app.use('/appointments', appointmentsRoutes);
@@ -119,18 +138,27 @@ app.use('/branches', branchesRoutes);
 app.use('/users', usersRoutes);
 app.use('/webhook/whatsapp', whatsappRoutes);
 
-// 8. Documentação Swagger apenas em ambiente não-produção
+// 9. Documentação Swagger apenas em ambiente não-produção
 if (process.env.NODE_ENV !== 'production') {
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 }
 
-// 9. Healthcheck
+// 10. Healthcheck
 app.get('/', (_req, res) => res.json({ status: 'healthy', timestamp: new Date().toISOString() }));
 app.get('/health', (_req, res) => res.json({ status: 'healthy', timestamp: new Date().toISOString() }));
 
-// 10. Tratador Global de Erros (Evita vazamento de stacktrace e SQL)
+// 11. Tratador Global de Erros (Evita vazamento de stacktrace e SQL)
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error('[Unhandled Error]:', err);
+  if (err?.status === 403) {
+    return res.status(403).json({ error: err.message });
+  }
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Requisição muito grande' });
+  }
+  if (err?.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'JSON inválido' });
+  }
+  console.error('[Unhandled Error]:', err?.message || err);
   res.status(500).json({ error: 'Erro interno no servidor' });
 });
 

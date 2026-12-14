@@ -21,6 +21,13 @@ export class WhatsAppService {
     return process.env.WHATSAPP_PHONE_NUMBER_ID || '';
   }
 
+  /** Limite de espera pela Meta: não deixar requests/handlers pendurados */
+  private static readonly REQUEST_TIMEOUT_MS = 10_000;
+
+  public static isConfigured(): boolean {
+    return Boolean(this.token && this.phoneNumberId);
+  }
+
   /**
    * Limpa o telefone para o padrão internacional sem caracteres especiais (ex: 5541999999999)
    */
@@ -46,7 +53,12 @@ export class WhatsAppService {
 
     // Modo simulação se não tiver credenciais da Meta configuradas
     if (!this.token || !this.phoneNumberId) {
-      console.log(`[WhatsApp Simulator -> ${formattedPhone}]:\n${messageText}\n${'='.repeat(40)}`);
+      if (process.env.NODE_ENV === 'production') {
+        // Não grava conteúdo de mensagens (dados pessoais / códigos) no log de produção
+        console.log(`[WhatsApp Simulator -> ***${formattedPhone.slice(-4)}]: mensagem simulada (${messageText.length} chars)`);
+      } else {
+        console.log(`[WhatsApp Simulator -> ${formattedPhone}]:\n${messageText}\n${'='.repeat(40)}`);
+      }
       return {
         success: true,
         simulated: true,
@@ -58,6 +70,7 @@ export class WhatsAppService {
       const url = `https://graph.facebook.com/v19.0/${this.phoneNumberId}/messages`;
       const response = await fetch(url, {
         method: 'POST',
+        signal: AbortSignal.timeout(this.REQUEST_TIMEOUT_MS),
         headers: {
           'Authorization': `Bearer ${this.token}`,
           'Content-Type': 'application/json',

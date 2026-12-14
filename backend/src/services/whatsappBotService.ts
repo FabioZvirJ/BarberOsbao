@@ -1,5 +1,6 @@
 import { prisma } from '../app';
-import bcrypt from 'bcryptjs';
+import { UNUSABLE_PASSWORD } from '../controllers/authController';
+import { normalizeBrPhone, phoneVariants } from '../utils/phone';
 
 export interface BotSession {
   phone: string;
@@ -35,58 +36,71 @@ export interface BotSession {
 }
 
 export class WhatsAppBotService {
-  private static sessions: Map<string, BotSession> = new Map();
   private static SESSION_TIMEOUT_MS = 20 * 60 * 1000; // 20 minutos de inatividade
+  private static SESSION_RETENTION_MS = 24 * 60 * 60 * 1000; // limpeza de sessões antigas
 
   /**
-   * Obtém ou cria a sessão do cliente para o número de WhatsApp
+   * Sessões ficam no banco (tabela BotSession): sobrevivem a restart/deploy,
+   * funcionam com mais de uma instância e não crescem sem limite na memória.
+   * A chave é o número normalizado, então "5541..." e "41..." são a mesma conversa.
    */
-  private static getSession(phone: string): BotSession {
+  private static async loadSession(phone: string): Promise<BotSession> {
+    const key = normalizeBrPhone(phone) || phone;
     const now = Date.now();
-    const existing = this.sessions.get(phone);
+    const row = await prisma.botSession.findUnique({ where: { phone: key } });
 
-    if (existing && now - existing.lastInteraction < this.SESSION_TIMEOUT_MS) {
-      existing.lastInteraction = now;
-      return existing;
+    if (row) {
+      try {
+        const parsed = JSON.parse(row.data) as BotSession;
+        if (now - (parsed.lastInteraction || 0) < this.SESSION_TIMEOUT_MS) {
+          parsed.phone = phone;
+          parsed.lastInteraction = now;
+          return parsed;
+        }
+      } catch {
+        // sessão corrompida: recomeça
+      }
     }
 
-    const newSession: BotSession = {
-      phone,
-      step: 'IDLE',
-      lastInteraction: now,
-    };
-    this.sessions.set(phone, newSession);
-    return newSession;
+    return { phone, step: 'IDLE', lastInteraction: now };
+  }
+
+  private static async saveSession(session: BotSession): Promise<void> {
+    const key = normalizeBrPhone(session.phone) || session.phone;
+    const data = JSON.stringify(session);
+    await prisma.botSession.upsert({
+      where: { phone: key },
+      create: { phone: key, data },
+      update: { data },
+    });
+
+    // Limpeza ocasional (~2% das mensagens) das conversas abandonadas
+    if (Math.random() < 0.02) {
+      prisma.botSession
+        .deleteMany({ where: { updatedAt: { lt: new Date(Date.now() - this.SESSION_RETENTION_MS) } } })
+        .catch((err) => console.error('[Bot Session Cleanup Error]:', err?.message || err));
+    }
   }
 
   /**
-   * Busca se o cliente já existe pelo telefone
+   * Busca o cliente pelo telefone com igualdade EXATA (usa índice).
+   * Antes usava `contains`, e um número curto casava com o cadastro de outra pessoa.
    */
   private static async findClientByPhone(phone: string) {
-    const clean = phone.replace(/\D/g, '');
-    const phoneWithoutDDI = clean.startsWith('55') ? clean.substring(2) : clean;
+    const variants = phoneVariants(phone);
+    if (variants.length === 0) return null;
 
     const client = await prisma.client.findFirst({
-      where: {
-        OR: [
-          { phone: clean },
-          { phone: phoneWithoutDDI },
-          { phone: { contains: phoneWithoutDDI } },
-        ],
-      },
+      where: { phone: { in: variants } },
+      orderBy: { createdAt: 'asc' },
     });
 
     if (client) return client;
 
     // Tenta também no modelo User
     const user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { phone: clean },
-          { phone: phoneWithoutDDI },
-          { phone: { contains: phoneWithoutDDI } },
-        ],
-      },
+      where: { phone: { in: variants } },
+      orderBy: { createdAt: 'asc' },
     });
 
     if (user) {
@@ -104,7 +118,15 @@ export class WhatsAppBotService {
    * Processa a mensagem recebida e retorna a resposta de texto a ser enviada
    */
   public static async processMessage(fromPhone: string, text: string): Promise<string> {
-    const session = this.getSession(fromPhone);
+    const session = await this.loadSession(fromPhone);
+    try {
+      return await this.processWithSession(session, fromPhone, text);
+    } finally {
+      await this.saveSession(session);
+    }
+  }
+
+  private static async processWithSession(session: BotSession, fromPhone: string, text: string): Promise<string> {
     const trimmed = text.trim();
     const lower = trimmed.toLowerCase();
 
@@ -195,7 +217,11 @@ export class WhatsAppBotService {
     }
 
     const cleanName = fullName.slice(0, 80).trim();
-    const cleanPhone = session.phone.replace(/\D/g, '');
+    const cleanPhone = normalizeBrPhone(session.phone);
+    if (phoneVariants(cleanPhone).length === 0) {
+      session.step = 'IDLE';
+      return `❌ Não foi possível identificar seu número de celular.`;
+    }
 
     try {
       // Cria registro na tabela Client
@@ -212,13 +238,12 @@ export class WhatsAppBotService {
       const emailGenerated = `whats_${cleanPhone}@barberosbao.com.br`;
       const existingUser = await prisma.user.findUnique({ where: { email: emailGenerated } });
       if (!existingUser) {
-        const dummyPassword = await bcrypt.hash(`cli_${Date.now()}`, 10);
         await prisma.user.create({
           data: {
             name: cleanName,
             email: emailGenerated,
             phone: cleanPhone,
-            password: dummyPassword,
+            password: UNUSABLE_PASSWORD,
             role: 'client',
           },
         });
@@ -576,7 +601,7 @@ export class WhatsAppBotService {
       await prisma.appointment.create({
         data: {
           clientName: session.userName || 'Cliente WhatsApp',
-          clientPhone: session.phone.replace(/\D/g, ''),
+          clientPhone: normalizeBrPhone(session.phone),
           barberName: finalBarber,
           serviceName: session.serviceName!,
           dateTime,
@@ -613,16 +638,11 @@ export class WhatsAppBotService {
    * Lista os agendamentos futuros do cliente
    */
   private static async listMyAppointments(session: BotSession): Promise<string> {
-    const cleanPhone = session.phone.replace(/\D/g, '');
-    const phoneWithoutDDI = cleanPhone.startsWith('55') ? cleanPhone.substring(2) : cleanPhone;
+    const variants = phoneVariants(session.phone);
 
     const appointments = await prisma.appointment.findMany({
       where: {
-        OR: [
-          { clientPhone: cleanPhone },
-          { clientPhone: phoneWithoutDDI },
-          { clientPhone: { contains: phoneWithoutDDI } },
-        ],
+        clientPhone: { in: variants },
         dateTime: { gte: new Date(Date.now() - 30 * 60 * 1000) }, // próximos ou recentes
         status: { notIn: ['Cancelado'] },
       },
@@ -664,16 +684,11 @@ export class WhatsAppBotService {
    * Inicia o fluxo de cancelamento
    */
   private static async startCancelFlow(session: BotSession): Promise<string> {
-    const cleanPhone = session.phone.replace(/\D/g, '');
-    const phoneWithoutDDI = cleanPhone.startsWith('55') ? cleanPhone.substring(2) : cleanPhone;
+    const variants = phoneVariants(session.phone);
 
     const appointments = await prisma.appointment.findMany({
       where: {
-        OR: [
-          { clientPhone: cleanPhone },
-          { clientPhone: phoneWithoutDDI },
-          { clientPhone: { contains: phoneWithoutDDI } },
-        ],
+        clientPhone: { in: variants },
         dateTime: { gte: new Date() },
         status: { in: ['Pendente', 'Confirmado'] },
       },
