@@ -15,7 +15,7 @@ import 'package:barber_osbao/features/agenda/presentation/controllers/agenda_con
 import 'package:barber_osbao/features/produtos/presentation/controllers/produtos_controller.dart';
 import 'package:barber_osbao/features/financeiro/presentation/controllers/financeiro_controller.dart';
 import 'package:barber_osbao/features/produtos/domain/models/produto.dart';
-import 'package:barber_osbao/features/agenda/presentation/pages/agenda_page.dart';
+import 'package:barber_osbao/features/agenda/presentation/widgets/appointment_form_dialog.dart';
 import 'package:barber_osbao/features/clientes/presentation/pages/clientes_page.dart';
 import 'package:barber_osbao/features/produtos/presentation/pages/estoque_page.dart';
 import 'package:barber_osbao/features/financeiro/presentation/pages/financeiro_page.dart';
