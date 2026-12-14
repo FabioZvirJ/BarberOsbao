@@ -3,10 +3,16 @@ services:
     name: barberosbao-api
     runtime: node
     rootDir: backend
-    buildCommand: npm install && npx prisma generate && npm run build
+    # --include=dev: com NODE_ENV=production o npm pularia typescript/@types e o build quebraria
+    buildCommand: npm ci --include=dev && npx prisma generate && npm run build
     startCommand: npm start
+    healthCheckPath: /health
     plan: free
     envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TZ
+        value: America/Sao_Paulo
       - key: DATABASE_URL
         sync: false
       - key: DIRECT_URL
@@ -15,4 +21,17 @@ services:
         generateValue: true
       - key: PORT
         value: 10000
-
+      # Client ID(s) OAuth do Google, separados por vírgula (web, android, ios)
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      # WhatsApp Cloud API (necessário para o login por celular em produção)
+      - key: WHATSAPP_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
