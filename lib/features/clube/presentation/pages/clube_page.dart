@@ -14,6 +14,7 @@ import 'package:barber_osbao/packages/core/shared/state/app_state.dart';
 import 'package:barber_osbao/packages/core/utils/app_masks.dart';
 import 'package:barber_osbao/features/clube/domain/models/beneficio_clube.dart';
 import 'package:barber_osbao/features/clube/presentation/controllers/clube_controller.dart';
+import 'package:barber_osbao/packages/design_system/atoms/app_network_image.dart';
 
 class ClubePage extends ConsumerWidget {
   const ClubePage({super.key});
@@ -256,12 +257,11 @@ class ClubePage extends ConsumerWidget {
           cells: [
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: Image.network(
-                b.imageUrl,
+              child: AppNetworkImage(
+                url: b.imageUrl,
                 width: 40,
                 height: 40,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) => const Icon(
+                errorBuilder: (_) => const Icon(
                   Icons.stars,
                   size: 24,
                   color: ThemeColors.primary,

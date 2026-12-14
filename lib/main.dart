@@ -5,22 +5,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:responsive_framework/responsive_framework.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:barber_osbao/apps/client/routes/app_router.dart';
-import 'package:barber_osbao/apps/manager/routes/app_router.dart';
+// Carregado sob demanda: na web vira um arquivo .js separado, baixado só quando um admin entra
+import 'package:barber_osbao/apps/manager/routes/app_router.dart' deferred as manager;
 import 'package:barber_osbao/packages/core/auth/application/auth_controller.dart';
 import 'package:barber_osbao/packages/core/auth/presentation/pages/login_page.dart';
+import 'package:barber_osbao/packages/core/storage/pref_helper.dart';
 import 'package:barber_osbao/packages/design_system/theme/theme_colors.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   Intl.defaultLocale = 'pt_BR';
   
-  // Initialize SharedPreferences
+  // Initialize SharedPreferences + token (armazenamento seguro no mobile)
   final prefs = await SharedPreferences.getInstance();
+  final prefHelper = await PrefHelper.create(prefs);
 
   runApp(
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
+        prefHelperProvider.overrideWithValue(prefHelper),
       ],
       child: const MyApp(),
     ),
@@ -88,7 +92,7 @@ class MyApp extends ConsumerWidget {
         final isClient = user.role != 'admin';
         final themeMode = user.theme == 'light' ? ThemeMode.light : ThemeMode.dark;
 
-        return MaterialApp.router(
+        Widget buildRouterApp() => MaterialApp.router(
           title: isClient ? 'BarberOsbao' : 'BarberOsbao Manager',
           debugShowCheckedModeBanner: false,
           locale: const Locale('pt', 'BR'),
@@ -101,7 +105,7 @@ class MyApp extends ConsumerWidget {
           themeMode: themeMode,
           theme: ThemeColors.getLightTheme(),
           darkTheme: ThemeColors.getDarkTheme(),
-          routerConfig: isClient ? appRouter : managerRouter,
+          routerConfig: isClient ? appRouter : manager.managerRouter,
           builder: (context, child) => ResponsiveBreakpoints.builder(
             child: child!,
             breakpoints: [
@@ -111,7 +115,56 @@ class MyApp extends ConsumerWidget {
             ],
           ),
         );
+
+        if (!isClient && !_managerLoaded) {
+          return FutureBuilder<void>(
+            future: _loadManager(),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.done && !snapshot.hasError) {
+                return buildRouterApp();
+              }
+              if (snapshot.hasError) {
+                return MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  home: Scaffold(
+                    backgroundColor: ThemeColors.darkBg,
+                    body: Center(
+                      child: Text(
+                        'Erro ao carregar o painel: ${snapshot.error}',
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ),
+                );
+              }
+              return const MaterialApp(
+                debugShowCheckedModeBanner: false,
+                home: Scaffold(
+                  backgroundColor: ThemeColors.darkBg,
+                  body: Center(
+                    child: CircularProgressIndicator(color: ThemeColors.primary),
+                  ),
+                ),
+              );
+            },
+          );
+        }
+
+        return buildRouterApp();
       },
     );
   }
+}
+
+bool _managerLoaded = false;
+Future<void>? _managerLoading;
+
+/// Baixa (uma vez) o código do app gestor e reconstrói a árvore quando termina.
+Future<void> _loadManager() {
+  return _managerLoading ??= manager.loadLibrary().then((_) {
+    _managerLoaded = true;
+  }).catchError((Object e) {
+    _managerLoading = null; // permite tentar de novo
+    throw e;
+  });
 }

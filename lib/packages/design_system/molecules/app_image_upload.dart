@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import '../theme/theme_colors.dart';
 import 'app_input.dart';
+import 'package:barber_osbao/packages/design_system/atoms/app_network_image.dart';
 
 /// Componente universal e responsivo para upload e preview de imagens
 /// Suporta Mobile (Galeria), Web (Seletor de Arquivos) e Desktop (Explorador Nativo).
@@ -158,22 +159,13 @@ class _AppImageUploadState extends State<AppImageUpload> {
     }
 
     if (_currentValue != null && _currentValue!.trim().isNotEmpty) {
-      return Image.network(
-        _currentValue!.trim(),
-        fit: BoxFit.cover,
-        width: double.infinity,
-        height: double.infinity,
-        errorBuilder: (context, error, stackTrace) => _buildPlaceholder(),
-        loadingBuilder: (context, child, loadingProgress) {
-          if (loadingProgress == null) return child;
-          return const Center(
-            child: SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2, color: ThemeColors.primary),
-            ),
-          );
-        },
+      return SizedBox.expand(
+        child: AppNetworkImage(
+          url: _currentValue!.trim(),
+          fit: BoxFit.cover,
+          showLoading: true,
+          errorBuilder: (_) => _buildPlaceholder(),
+        ),
       );
     }
 

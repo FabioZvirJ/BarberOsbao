@@ -18,6 +18,7 @@ import 'package:barber_osbao/packages/core/utils/app_masks.dart';
 import 'package:barber_osbao/features/produtos/domain/models/produto.dart';
 import 'package:barber_osbao/features/produtos/presentation/controllers/produtos_controller.dart';
 import 'package:barber_osbao/features/categorias/presentation/controllers/categorias_controller.dart';
+import 'package:barber_osbao/packages/design_system/atoms/app_network_image.dart';
 
 class ProdutosPage extends ConsumerStatefulWidget {
   const ProdutosPage({super.key});
@@ -229,12 +230,11 @@ class _ProdutosPageState extends ConsumerState<ProdutosPage> {
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(8),
                       child: hasImage
-                          ? Image.network(
-                              p.imageUrl,
+                          ? AppNetworkImage(
+                              url: p.imageUrl,
                               width: 44,
                               height: 44,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) =>
+                              errorBuilder: (_) =>
                                   const Icon(Icons.broken_image_outlined, size: 24),
                             )
                           : Container(
@@ -408,10 +408,11 @@ class _ProdutosPageState extends ConsumerState<ProdutosPage> {
               child: InteractiveViewer(
                 minScale: 1.0,
                 maxScale: 4.0,
-                child: Image.network(
-                  imageUrl,
+                // Sem largura: o zoom precisa da resolução original
+                child: AppNetworkImage(
+                  url: imageUrl,
                   fit: BoxFit.contain,
-                  errorBuilder: (context, error, stackTrace) => Padding(
+                  errorBuilder: (_) => Padding(
                     padding: const EdgeInsets.all(40),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,

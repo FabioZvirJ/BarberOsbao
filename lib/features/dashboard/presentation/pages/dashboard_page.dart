@@ -506,7 +506,8 @@ class DashboardPage extends ConsumerWidget {
       );
     }
     final list = state.data ?? [];
-    final critical = list.where((p) => p.stock <= p.minStock).toList();
+    // Lista dentro da rolagem da página (shrinkWrap): limitada para não montar tudo
+    final critical = list.where((p) => p.stock <= p.minStock).take(10).toList();
 
     if (critical.isEmpty) {
       return const Padding(

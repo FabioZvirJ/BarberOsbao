@@ -1,7 +1,7 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:barber_osbao/packages/core/utils/app_formatters.dart';
 import 'package:barber_osbao/packages/design_system/theme/theme_colors.dart';
+import 'package:barber_osbao/packages/design_system/atoms/app_network_image.dart';
 
 class AppAvatar extends StatelessWidget {
   final String url;
@@ -10,32 +10,13 @@ class AppAvatar extends StatelessWidget {
 
   const AppAvatar({super.key, required this.url, this.size = 48.0, this.name});
 
-  ImageProvider? _getImageProvider() {
-    final trimmed = url.trim();
-    if (trimmed.isEmpty) return null;
-
-    if (trimmed.startsWith('data:image')) {
-      try {
-        final commaIndex = trimmed.indexOf(',');
-        if (commaIndex != -1) {
-          final base64Str = trimmed.substring(commaIndex + 1);
-          return MemoryImage(base64Decode(base64Str));
-        }
-      } catch (_) {
-        return null;
-      }
-    }
-
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      return NetworkImage(trimmed);
-    }
-
-    return null;
-  }
-
   @override
   Widget build(BuildContext context) {
-    final provider = _getImageProvider();
+    // Cache em disco + base64 decodificado uma vez + decodificação no tamanho do avatar
+    final provider = AppImageResolver.provider(
+      url,
+      cacheWidth: AppImageResolver.cacheWidthFor(context, size),
+    );
     final initials = AppFormatters.getInitials(name);
 
     return Container(

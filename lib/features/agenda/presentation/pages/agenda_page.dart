@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:barber_osbao/packages/design_system/theme/theme_colors.dart';
@@ -34,6 +35,15 @@ class AgendaPage extends ConsumerStatefulWidget {
 class _AgendaPageState extends ConsumerState<AgendaPage> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  Timer? _searchDebounce;
+
+  // Debounce: filtra quando a pessoa para de digitar, e não a cada tecla
+  void _onSearchChanged(String val) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 250), () {
+      if (mounted) setState(() => _searchQuery = val.toLowerCase());
+    });
+  }
 
   String _selectedDateRange = 'Hoje'; // 'Hoje', 'Semana', 'Mês', 'Todos'
   String _selectedStatus = 'Todos';
@@ -42,6 +52,7 @@ class _AgendaPageState extends ConsumerState<AgendaPage> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -83,8 +94,11 @@ class _AgendaPageState extends ConsumerState<AgendaPage> {
               controller: _searchController,
               placeholder: 'Pesquisar cliente, barbeiro ou serviço...',
               onChanged: (val) =>
-                  setState(() => _searchQuery = val.toLowerCase()),
-              onClear: () => setState(() => _searchQuery = ''),
+                  _onSearchChanged(val),
+              onClear: () {
+                _searchDebounce?.cancel();
+                setState(() => _searchQuery = '');
+              },
             ),
             const SizedBox(height: 10),
             AppButton(
@@ -105,8 +119,11 @@ class _AgendaPageState extends ConsumerState<AgendaPage> {
                     controller: _searchController,
                     placeholder: 'Pesquisar cliente, barbeiro ou serviço...',
                     onChanged: (val) =>
-                        setState(() => _searchQuery = val.toLowerCase()),
-                    onClear: () => setState(() => _searchQuery = ''),
+                        _onSearchChanged(val),
+                    onClear: () {
+                _searchDebounce?.cancel();
+                setState(() => _searchQuery = '');
+              },
                   ),
                 ),
                 const SizedBox(width: 16),
@@ -316,13 +333,23 @@ class _AgendaPageState extends ConsumerState<AgendaPage> {
       );
     }
 
-    // Apply filtering
+    // Apply filtering. Datas e busca são calculadas uma vez, fora do loop.
+    String ymd(DateTime d) =>
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    final now = DateTime.now();
+    final todayStr = ymd(now);
+    final tomorrowStr = ymd(now.add(const Duration(days: 1)));
+    // Semana corrente: segunda a domingo (strings YYYY-MM-DD comparam em ordem)
+    final weekStartStr = ymd(now.subtract(Duration(days: now.weekday - 1)));
+    final weekEndStr = ymd(now.add(Duration(days: DateTime.daysPerWeek - now.weekday)));
+    final query = _searchQuery.toLowerCase();
+
     final filtered = data.where((apt) {
       // 1. Search Query
-      final matchesSearch =
-          apt.clientName.toLowerCase().contains(_searchQuery) ||
-          apt.barberName.toLowerCase().contains(_searchQuery) ||
-          apt.services.toLowerCase().contains(_searchQuery);
+      final matchesSearch = query.isEmpty ||
+          apt.clientName.toLowerCase().contains(query) ||
+          apt.barberName.toLowerCase().contains(query) ||
+          apt.services.toLowerCase().contains(query);
 
       // 2. Barber filter
       final matchesBarber =
@@ -336,25 +363,13 @@ class _AgendaPageState extends ConsumerState<AgendaPage> {
       bool matchesDate = true;
       if (_calendarSelectedDate.isNotEmpty) {
         matchesDate = apt.date == _calendarSelectedDate;
-      } else {
-        final now = DateTime.now();
-        final todayStr =
-            '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-        final tomorrow = now.add(const Duration(days: 1));
-        final tomorrowStr =
-            '${tomorrow.year}-${tomorrow.month.toString().padLeft(2, '0')}-${tomorrow.day.toString().padLeft(2, '0')}';
-
-        if (_selectedDateRange == 'Hoje') {
-          matchesDate = apt.date == todayStr || apt.date == '2026-07-09';
-        } else if (_selectedDateRange == 'Amanhã') {
-          matchesDate = apt.date == tomorrowStr || apt.date == '2026-07-10';
-        } else if (_selectedDateRange == 'Esta Semana') {
-          matchesDate = apt.date.startsWith('2026-07-0') ||
-              apt.date.startsWith('2026-07-1') ||
-              apt.date.startsWith(todayStr.substring(0, 7));
-        } else if (_selectedDateRange == 'Todos') {
-          matchesDate = true;
-        }
+      } else if (_selectedDateRange == 'Hoje') {
+        matchesDate = apt.date == todayStr;
+      } else if (_selectedDateRange == 'Amanhã') {
+        matchesDate = apt.date == tomorrowStr;
+      } else if (_selectedDateRange == 'Esta Semana') {
+        matchesDate = apt.date.compareTo(weekStartStr) >= 0 &&
+            apt.date.compareTo(weekEndStr) <= 0;
       }
 
       return matchesSearch && matchesBarber && matchesStatus && matchesDate;

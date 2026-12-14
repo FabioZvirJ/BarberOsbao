@@ -18,6 +18,7 @@ import 'package:barber_osbao/features/servicos/domain/models/servico.dart';
 import 'package:barber_osbao/features/servicos/presentation/controllers/servicos_controller.dart';
 import 'package:barber_osbao/features/categorias/presentation/controllers/categorias_controller.dart';
 import 'package:barber_osbao/features/filiais/application/branches_controller.dart';
+import 'package:barber_osbao/packages/design_system/atoms/app_network_image.dart';
 
 class ServicosPage extends ConsumerStatefulWidget {
   const ServicosPage({super.key});
@@ -208,13 +209,11 @@ class _ServicosPageState extends ConsumerState<ServicosPage> {
           cells: [
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: Image.network(
-                s.imageUrl,
+              child: AppNetworkImage(
+                url: s.imageUrl,
                 width: 40,
                 height: 40,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) =>
-                    const Icon(Icons.content_cut, size: 24),
+                errorBuilder: (_) => const Icon(Icons.content_cut, size: 24),
               ),
             ),
             Column(

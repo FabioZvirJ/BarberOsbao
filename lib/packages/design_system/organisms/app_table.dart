@@ -22,7 +22,7 @@ class AppTableRow {
   AppTableRow({required this.cells, this.onTap});
 }
 
-class AppTable extends StatelessWidget {
+class AppTable extends StatefulWidget {
   final List<AppTableColumn> columns;
   final List<AppTableRow> rows;
 
@@ -30,16 +30,43 @@ class AppTable extends StatelessWidget {
   /// Defaults to 700. Increase for tables with many columns.
   final double minWidth;
 
+  /// Quantas linhas renderizar por vez. A tabela fica dentro da rolagem da página
+  /// (shrinkWrap), então toda linha visível na lista é montada e medida, mesmo
+  /// fora da tela. Com paginação o custo fica limitado; "Mostrar mais" carrega
+  /// o próximo bloco.
+  final int pageSize;
+
   const AppTable({
     super.key,
     required this.columns,
     required this.rows,
     this.minWidth = 700,
+    this.pageSize = 50,
   });
+
+  @override
+  State<AppTable> createState() => _AppTableState();
+}
+
+class _AppTableState extends State<AppTable> {
+  late int _visibleCount = widget.pageSize;
+
+  @override
+  void didUpdateWidget(covariant AppTable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Filtro/busca mudou o conjunto: volta para a primeira página
+    if (oldWidget.rows.length != widget.rows.length) {
+      _visibleCount = widget.pageSize;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final columns = widget.columns;
+    final rows = widget.rows;
+    final visibleCount = rows.length < _visibleCount ? rows.length : _visibleCount;
+    final remaining = rows.length - visibleCount;
 
     final tableContent = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -110,7 +137,7 @@ class AppTable extends StatelessWidget {
           child: ListView.separated(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            itemCount: rows.length,
+            itemCount: visibleCount,
             separatorBuilder: (context, index) => Divider(
               height: 1,
               color: isDark ? ThemeColors.darkBorder : Colors.grey.shade200,
@@ -143,9 +170,24 @@ class AppTable extends StatelessWidget {
             },
           ),
         ),
+        if (remaining > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Center(
+              child: TextButton.icon(
+                onPressed: () => setState(() => _visibleCount += widget.pageSize),
+                icon: const Icon(Icons.expand_more, size: 18),
+                label: Text(
+                  'Mostrar mais ${remaining < widget.pageSize ? remaining : widget.pageSize} '
+                  '(exibindo $visibleCount de ${rows.length})',
+                ),
+              ),
+            ),
+          ),
       ],
     );
 
+    final minWidth = widget.minWidth;
     return LayoutBuilder(
       builder: (context, constraints) {
         final availableWidth = constraints.maxWidth;
