@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:barber_osbao/packages/core/models/user.dart';
@@ -30,8 +31,14 @@ class AuthRepositoryImpl implements AuthRepository {
     );
   }
 
-  Future<User> _saveSession(String token, Map<String, dynamic> userData) async {
+  Future<User> _saveSession(Map<String, dynamic> data) async {
+    final token = data['token'] as String;
+    final userData = data['user'] as Map<String, dynamic>;
     await _prefHelper.setToken(token);
+    final refreshToken = data['refreshToken'];
+    if (refreshToken is String && refreshToken.isNotEmpty) {
+      await _prefHelper.setRefreshToken(refreshToken);
+    }
     final user = _parseUserFromBackend(userData);
     await _prefHelper.setUserJson(jsonEncode(user.toJson()));
     await _prefHelper.setTheme(user.theme);
@@ -77,7 +84,12 @@ class AuthRepositoryImpl implements AuthRepository {
 
   @override
   Future<void> logout() async {
+    // Encerra a sessão também no servidor; sem rede, o token expira sozinho.
+    final refreshToken = _prefHelper.getRefreshToken();
     await _prefHelper.clearAuth();
+    if (refreshToken != null && refreshToken.isNotEmpty) {
+      unawaited(_dioClient.revokeSession(refreshToken));
+    }
   }
 
   @override
@@ -91,9 +103,7 @@ class AuthRepositoryImpl implements AuthRepository {
         },
       );
 
-      final token = response.data['token'] as String;
-      final userData = response.data['user'] as Map<String, dynamic>;
-      return await _saveSession(token, userData);
+      return await _saveSession(response.data as Map<String, dynamic>);
     } on DioException catch (e) {
       final errorMsg = e.response?.data?['error']?.toString() ?? 'Falha ao autenticar';
       throw Exception(errorMsg);
@@ -120,9 +130,7 @@ class AuthRepositoryImpl implements AuthRepository {
         },
       );
 
-      final token = response.data['token'] as String;
-      final userData = response.data['user'] as Map<String, dynamic>;
-      return await _saveSession(token, userData);
+      return await _saveSession(response.data as Map<String, dynamic>);
     } on DioException catch (e) {
       final errorMsg = e.response?.data?['error']?.toString() ?? 'Falha ao criar conta';
       throw Exception(errorMsg);
@@ -137,9 +145,7 @@ class AuthRepositoryImpl implements AuthRepository {
         data: {'idToken': idToken},
       );
 
-      final token = response.data['token'] as String;
-      final userData = response.data['user'] as Map<String, dynamic>;
-      return await _saveSession(token, userData);
+      return await _saveSession(response.data as Map<String, dynamic>);
     } on DioException catch (e) {
       final errorMsg = e.response?.data?['error']?.toString() ?? 'Falha ao conectar com Google';
       throw Exception(errorMsg);
@@ -176,9 +182,7 @@ class AuthRepositoryImpl implements AuthRepository {
         },
       );
 
-      final token = response.data['token'] as String;
-      final userData = response.data['user'] as Map<String, dynamic>;
-      return await _saveSession(token, userData);
+      return await _saveSession(response.data as Map<String, dynamic>);
     } on DioException catch (e) {
       final errorMsg = e.response?.data?['error']?.toString() ?? 'Falha ao autenticar por celular';
       throw Exception(errorMsg);
@@ -195,9 +199,7 @@ class AuthRepositoryImpl implements AuthRepository {
         },
       );
 
-      final token = response.data['token'] as String;
-      final userData = response.data['user'] as Map<String, dynamic>;
-      return await _saveSession(token, userData);
+      return await _saveSession(response.data as Map<String, dynamic>);
     } catch (_) {
       // Fallback offline se o backend estiver inacessível
       final guest = _parseUserFromBackend({
