@@ -17,9 +17,10 @@ class AuthRepositoryImpl implements AuthRepository {
       name: (data['name']?.toString() ?? 'Usuário').trim(),
       email: data['email']?.toString() ?? '',
       phone: data['phone']?.toString() ?? '',
+      // Sem foto: string vazia e o avatar mostra as iniciais (antes baixava uma foto do Unsplash)
       avatarUrl: (data['avatarUrl'] != null && data['avatarUrl'].toString().isNotEmpty)
           ? data['avatarUrl'].toString()
-          : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&width=150',
+          : '',
       theme: theme ?? _prefHelper.getTheme(),
       language: 'pt-BR',
       emailNotifications: true,
@@ -129,19 +130,11 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
-  Future<User> loginWithGoogle({
-    required String email,
-    required String name,
-    String? avatarUrl,
-  }) async {
+  Future<User> loginWithGoogle({required String idToken}) async {
     try {
       final response = await _dioClient.dio.post(
         '/auth/google',
-        data: {
-          'email': email.trim().toLowerCase(),
-          'name': name.trim(),
-          'avatarUrl': avatarUrl,
-        },
+        data: {'idToken': idToken},
       );
 
       final token = response.data['token'] as String;
@@ -154,8 +147,23 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
+  Future<String?> requestPhoneCode({required String phone}) async {
+    try {
+      final response = await _dioClient.dio.post(
+        '/auth/phone/request',
+        data: {'phone': phone.trim()},
+      );
+      return response.data?['devCode']?.toString();
+    } on DioException catch (e) {
+      final errorMsg = e.response?.data?['error']?.toString() ?? 'Falha ao enviar o código';
+      throw Exception(errorMsg);
+    }
+  }
+
+  @override
   Future<User> loginWithPhone({
     required String phone,
+    required String code,
     String? name,
   }) async {
     try {
@@ -163,6 +171,7 @@ class AuthRepositoryImpl implements AuthRepository {
         '/auth/phone',
         data: {
           'phone': phone.trim(),
+          'code': code.trim(),
           'name': name?.trim(),
         },
       );

@@ -179,7 +179,7 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
                       // Senha
                       AppInput(
                         label: user == null ? 'Senha de Acesso *' : 'Nova Senha (deixe em branco para manter atual)',
-                        placeholder: user == null ? 'Mínimo de 6 caracteres' : 'Opcional na edição',
+                        placeholder: user == null ? 'Mínimo de 8 caracteres' : 'Opcional na edição',
                         controller: passwordController,
                         obscureText: obscurePassword,
                         prefixIcon: const Icon(Icons.lock_outline, color: Colors.white38, size: 20),
@@ -193,12 +193,12 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
                         ),
                         validator: (value) {
                           if (user == null) {
-                            if (value == null || value.length < 6) {
-                              return 'A senha deve conter no mínimo 6 caracteres';
+                            if (value == null || value.length < 8) {
+                              return 'A senha deve conter no mínimo 8 caracteres';
                             }
                           } else {
-                            if (value != null && value.isNotEmpty && value.length < 6) {
-                              return 'A nova senha deve ter no mínimo 6 caracteres';
+                            if (value != null && value.isNotEmpty && value.length < 8) {
+                              return 'A nova senha deve ter no mínimo 8 caracteres';
                             }
                           }
                           return null;

@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'dart:math';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:barber_osbao/packages/core/auth/application/auth_controller.dart';
 import 'package:barber_osbao/packages/core/auth/presentation/pages/register_page.dart';
+import 'package:barber_osbao/packages/core/auth/presentation/widgets/google_web_button.dart';
 import 'package:barber_osbao/packages/core/utils/app_masks.dart';
 import 'package:barber_osbao/packages/design_system/molecules/app_input.dart';
 import 'package:barber_osbao/packages/design_system/theme/theme_colors.dart';
@@ -27,8 +28,13 @@ class _LoginPageState extends ConsumerState<LoginPage> with SingleTickerProvider
   bool _loading = false;
   String? _errorMessage;
 
+  // Google Sign-In: o resultado (web e mobile) chega sempre por authenticationEvents
+  StreamSubscription<GoogleSignInAuthenticationEvent>? _googleAuthSub;
+  late final Future<bool> _googleReady = _initGoogleSignIn();
+
   @override
   void dispose() {
+    _googleAuthSub?.cancel();
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
@@ -63,82 +69,97 @@ class _LoginPageState extends ConsumerState<LoginPage> with SingleTickerProvider
     }
   }
 
-  bool _googleSignInInitialized = false;
+  // --- LOGIN OFICIAL GOOGLE (Google Identity Services) ---
+  // O app envia ao backend só o ID token assinado pelo Google; o servidor valida a
+  // assinatura e tira o e-mail dele. Antes o app mandava o e-mail em texto, e
+  // qualquer pessoa podia se passar por qualquer conta.
+  Future<bool> _initGoogleSignIn() async {
+    const clientId = String.fromEnvironment('GOOGLE_CLIENT_ID');
+    // Android precisa do client ID "Web" como serverClientId para emitir idToken
+    const serverClientId = String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID');
+    try {
+      await GoogleSignIn.instance.initialize(
+        clientId: clientId.isNotEmpty ? clientId : null,
+        serverClientId: serverClientId.isNotEmpty ? serverClientId : null,
+      );
+      _googleAuthSub = GoogleSignIn.instance.authenticationEvents.listen(
+        _onGoogleAuthEvent,
+        onError: _onGoogleAuthError,
+      );
+      return true;
+    } catch (e) {
+      debugPrint('Google Sign-In indisponível: $e');
+      return false;
+    }
+  }
 
-  // --- LOGIN OFICIAL GOOGLE (OAuth 2.0 / Google Identity Services) ---
+  Future<void> _onGoogleAuthEvent(GoogleSignInAuthenticationEvent event) async {
+    if (event is! GoogleSignInAuthenticationEventSignIn || !mounted) return;
+
+    final idToken = event.user.authentication.idToken;
+    if (idToken == null || idToken.isEmpty) {
+      setState(() {
+        _loading = false;
+        _errorMessage = 'O Google não retornou o token de identidade. Verifique o Client ID configurado.';
+      });
+      return;
+    }
+
+    setState(() {
+      _loading = true;
+      _errorMessage = null;
+    });
+    try {
+      await ref.read(authControllerProvider.notifier).loginWithGoogle(idToken: idToken);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = e.toString().replaceAll('Exception:', '').trim());
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _onGoogleAuthError(Object error) {
+    if (!mounted) return;
+    final errText = error.toString();
+    final canceled = error is GoogleSignInException &&
+            (error.code == GoogleSignInExceptionCode.canceled ||
+                error.code == GoogleSignInExceptionCode.interrupted) ||
+        errText.contains('popup_closed_by_user');
+    setState(() {
+      _loading = false;
+      if (!canceled) {
+        _errorMessage = errText.contains('clientId') || errText.contains('client_id')
+            ? 'Configure o Google Client ID no Google Cloud Console para habilitar a autenticação oficial do Google.'
+            : 'Erro ao autenticar com Google: ${errText.replaceAll('Exception:', '').replaceAll('GoogleSignInException:', '').trim()}';
+      }
+    });
+  }
+
+  /// Mobile/desktop. Na web o login é feito pelo botão oficial do Google.
   Future<void> _handleGoogleSignIn() async {
     setState(() {
       _loading = true;
       _errorMessage = null;
     });
 
-    try {
-      if (!_googleSignInInitialized) {
-        const clientId = String.fromEnvironment('GOOGLE_CLIENT_ID');
-        await GoogleSignIn.instance.initialize(
-          clientId: clientId.isNotEmpty ? clientId : null,
-        );
-        _googleSignInInitialized = true;
-      }
-
-      final account = await GoogleSignIn.instance.authenticate();
-      await _executeGoogleAuth(
-        account.email,
-        account.displayName ?? '',
-        account.photoUrl,
-      );
-    } catch (e) {
-      if (mounted) {
-        final errText = e.toString();
-        if (errText.contains('canceled') ||
-            errText.contains('interrupted') ||
-            errText.contains('popup_closed_by_user')) {
-          // Usuário cancelou ou fechou a janela do Google
-        } else if (errText.contains('clientId') || errText.contains('client_id')) {
-          setState(() {
-            _errorMessage =
-                'Configure o Google Client ID no Google Cloud Console para habilitar a autenticação oficial do Google.';
-          });
-        } else {
-          setState(() {
-            _errorMessage =
-                'Erro ao autenticar com Google: ${errText.replaceAll('Exception:', '').replaceAll('GoogleSignInException:', '').trim()}';
-          });
-        }
-      }
-    } finally {
+    final ready = await _googleReady;
+    if (!ready || !GoogleSignIn.instance.supportsAuthenticate()) {
       if (mounted) {
         setState(() {
           _loading = false;
+          _errorMessage = 'Login com Google indisponível neste dispositivo.';
         });
       }
+      return;
     }
-  }
-
-  Future<void> _executeGoogleAuth(String email, String name, [String? avatarUrl]) async {
-    setState(() {
-      _loading = true;
-      _errorMessage = null;
-    });
 
     try {
-      await ref.read(authControllerProvider.notifier).loginWithGoogle(
-            email: email,
-            name: name.isNotEmpty ? name : email.split('@').first,
-            avatarUrl: avatarUrl,
-          );
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _errorMessage = e.toString().replaceAll('Exception:', '').trim();
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-        });
-      }
+      // Sucesso e erro chegam também por authenticationEvents (tratados acima)
+      await GoogleSignIn.instance.authenticate();
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -149,7 +170,8 @@ class _LoginPageState extends ConsumerState<LoginPage> with SingleTickerProvider
     final otpCtrl = TextEditingController();
 
     bool codeSent = false;
-    String generatedCode = '';
+    bool sending = false;
+    String? devCode; // só em desenvolvimento, quando o servidor não tem WhatsApp configurado
     int resendCountdown = 30;
     Timer? countdownTimer;
     String? localError;
@@ -171,22 +193,35 @@ class _LoginPageState extends ConsumerState<LoginPage> with SingleTickerProvider
             });
           }
 
-          void sendCode() {
+          // O código é gerado e conferido pelo servidor e enviado por WhatsApp.
+          // Antes era gerado aqui no app e o backend não conferia nada.
+          Future<void> sendCode() async {
             final digits = phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
             if (digits.length < 10) {
               setDialogState(() => localError = 'Insira um celular válido com DDD (mínimo 10 dígitos)');
               return;
             }
 
-            // Gera código de 6 dígitos para validação
-            final rnd = Random();
-            generatedCode = (100000 + rnd.nextInt(900000)).toString();
-
             setDialogState(() {
-              codeSent = true;
+              sending = true;
               localError = null;
             });
-            startCountdown();
+            try {
+              final code = await ref
+                  .read(authControllerProvider.notifier)
+                  .requestPhoneCode(phone: phoneCtrl.text.trim());
+              setDialogState(() {
+                devCode = code;
+                codeSent = true;
+                sending = false;
+              });
+              startCountdown();
+            } catch (e) {
+              setDialogState(() {
+                sending = false;
+                localError = e.toString().replaceAll('Exception:', '').trim();
+              });
+            }
           }
 
           return Dialog(
@@ -287,7 +322,7 @@ class _LoginPageState extends ConsumerState<LoginPage> with SingleTickerProvider
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
-                      onPressed: sendCode,
+                      onPressed: sending ? null : sendCode,
                       child: const Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
@@ -321,18 +356,20 @@ class _LoginPageState extends ConsumerState<LoginPage> with SingleTickerProvider
                               ),
                             ],
                           ),
-                          const SizedBox(height: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: Colors.black45,
-                              borderRadius: BorderRadius.circular(6),
+                          if (devCode != null) ...[
+                            const SizedBox(height: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.black45,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                'Ambiente de teste. Código: $devCode',
+                                style: const TextStyle(color: Color(0xFF25D366), fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.2),
+                              ),
                             ),
-                            child: Text(
-                              'Seu código de validação é: $generatedCode',
-                              style: const TextStyle(color: Color(0xFF25D366), fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.2),
-                            ),
-                          ),
+                          ],
                         ],
                       ),
                     ),
@@ -350,7 +387,7 @@ class _LoginPageState extends ConsumerState<LoginPage> with SingleTickerProvider
                     Row(
                       children: [
                         TextButton(
-                          onPressed: resendCountdown == 0 ? sendCode : null,
+                          onPressed: resendCountdown == 0 && !sending ? sendCode : null,
                           child: Text(
                             resendCountdown == 0 ? 'Reenviar código' : 'Reenviar em ${resendCountdown}s',
                             style: TextStyle(
@@ -369,36 +406,32 @@ class _LoginPageState extends ConsumerState<LoginPage> with SingleTickerProvider
                           ),
                           onPressed: () async {
                                   final code = otpCtrl.text.trim();
-                                  if (code != generatedCode && code != '123456') {
-                                    setDialogState(() => localError = 'Código de validação incorreto. Tente novamente.');
+                                  if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+                                    setDialogState(() => localError = 'Digite os 6 números do código.');
                                     return;
                                   }
 
-                                  countdownTimer?.cancel();
-                                  Navigator.of(dialogCtx).pop();
-
-                                  setState(() {
-                                    _loading = true;
-                                    _errorMessage = null;
+                                  setDialogState(() {
+                                    sending = true;
+                                    localError = null;
                                   });
 
                                   try {
+                                    // O servidor confere o código; se errado, o diálogo continua aberto
                                     await ref.read(authControllerProvider.notifier).loginWithPhone(
                                           phone: phoneCtrl.text.trim(),
+                                          code: code,
                                           name: nameCtrl.text.trim(),
                                         );
+                                    countdownTimer?.cancel();
+                                    if (dialogCtx.mounted) {
+                                      Navigator.of(dialogCtx).pop();
+                                    }
                                   } catch (e) {
-                                    if (mounted) {
-                                      setState(() {
-                                        _errorMessage = e.toString().replaceAll('Exception:', '').trim();
-                                      });
-                                    }
-                                  } finally {
-                                    if (mounted) {
-                                      setState(() {
-                                        _loading = false;
-                                      });
-                                    }
+                                    setDialogState(() {
+                                      sending = false;
+                                      localError = e.toString().replaceAll('Exception:', '').trim();
+                                    });
                                   }
                                 },
                           child: const Text('Confirmar & Entrar', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -890,9 +923,16 @@ class _LoginPageState extends ConsumerState<LoginPage> with SingleTickerProvider
             // Row: [ Google ] [ Celular/Zap ]
             Row(
               children: [
-                // Google Button
+                // Google Button (na web: botão oficial do Google Identity Services)
                 Expanded(
-                  child: InkWell(
+                  child: kIsWeb
+                      ? FutureBuilder<bool>(
+                          future: _googleReady,
+                          builder: (context, snap) => snap.data == true
+                              ? Center(child: buildGoogleWebButton())
+                              : const SizedBox(height: 44),
+                        )
+                      : InkWell(
                     onTap: _loading ? null : _handleGoogleSignIn,
                     borderRadius: BorderRadius.circular(22),
                     child: Container(

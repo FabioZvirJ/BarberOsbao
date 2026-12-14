@@ -11,7 +11,8 @@ final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
   throw UnimplementedError('SharedPreferences must be overridden in main.dart');
 });
 
-// Provider for PrefHelper
+// Provider for PrefHelper (sobrescrito no main.dart com a instância já aquecida
+// via PrefHelper.create, que lê o token do armazenamento seguro)
 final prefHelperProvider = Provider<PrefHelper>((ref) {
   final prefs = ref.watch(sharedPreferencesProvider);
   return PrefHelper(prefs);
@@ -70,27 +71,25 @@ class AuthController extends AsyncNotifier<User?> {
     }
   }
 
-  Future<void> loginWithGoogle({
-    required String email,
-    required String name,
-    String? avatarUrl,
-  }) async {
+  Future<void> loginWithGoogle({required String idToken}) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
       final repo = ref.read(authRepositoryProvider);
-      return await repo.loginWithGoogle(
-        email: email,
-        name: name,
-        avatarUrl: avatarUrl,
-      );
+      return await repo.loginWithGoogle(idToken: idToken);
     });
     if (state.hasError) {
       throw state.error!;
     }
   }
 
+  /// Não altera o estado de login: só dispara o envio do código.
+  Future<String?> requestPhoneCode({required String phone}) {
+    return ref.read(authRepositoryProvider).requestPhoneCode(phone: phone);
+  }
+
   Future<void> loginWithPhone({
     required String phone,
+    required String code,
     String? name,
   }) async {
     state = const AsyncValue.loading();
@@ -98,6 +97,7 @@ class AuthController extends AsyncNotifier<User?> {
       final repo = ref.read(authRepositoryProvider);
       return await repo.loginWithPhone(
         phone: phone,
+        code: code,
         name: name,
       );
     });

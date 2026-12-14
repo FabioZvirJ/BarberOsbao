@@ -236,7 +236,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
                     // Senha
                     AppInput(
                       label: 'Senha',
-                      placeholder: 'Mínimo de 6 caracteres',
+                      placeholder: 'Mínimo de 8 caracteres',
                       controller: _passwordController,
                       obscureText: _obscurePassword,
                       prefixIcon: const Icon(Icons.lock_outline, color: Colors.white38, size: 20),
@@ -252,8 +252,8 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
                         if (value == null || value.isEmpty) {
                           return 'Crie uma senha de acesso';
                         }
-                        if (value.length < 6) {
-                          return 'A senha deve ter no mínimo 6 caracteres';
+                        if (value.length < 8) {
+                          return 'A senha deve ter no mínimo 8 caracteres';
                         }
                         return null;
                       },
