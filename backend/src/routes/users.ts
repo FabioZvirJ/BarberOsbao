@@ -24,7 +24,7 @@ router.post(
   [
     body('name').trim().isLength({ min: 2 }).withMessage('Nome deve ter no mínimo 2 caracteres'),
     body('email').trim().isEmail().withMessage('E-mail informado é inválido'),
-    body('password').isLength({ min: 6 }).withMessage('A senha deve ter no mínimo 6 caracteres'),
+    body('password').isLength({ min: 8 }).withMessage('A senha deve ter no mínimo 8 caracteres'),
     body('role').optional().isIn(['admin', 'barber', 'client']).withMessage('Perfil deve ser admin, barber ou client'),
   ],
   validateRequest,
@@ -37,7 +37,7 @@ router.put(
     param('id').notEmpty(),
     body('name').optional().trim().isLength({ min: 2 }).withMessage('Nome deve ter no mínimo 2 caracteres'),
     body('email').optional().trim().isEmail().withMessage('E-mail informado é inválido'),
-    body('password').optional().isLength({ min: 6 }).withMessage('A senha deve ter no mínimo 6 caracteres'),
+    body('password').optional().isLength({ min: 8 }).withMessage('A senha deve ter no mínimo 8 caracteres'),
     body('role').optional().isIn(['admin', 'barber', 'client']).withMessage('Perfil deve ser admin, barber ou client'),
   ],
   validateRequest,

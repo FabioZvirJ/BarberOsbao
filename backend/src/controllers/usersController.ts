@@ -1,6 +1,9 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../app';
+import { handleSafeError } from '../middleware/errorHandler';
+import { invalidateAuthCache } from '../middleware/auth';
+import { MIN_PASSWORD_LENGTH } from './authController';
 
 function sanitizeUser(user: any) {
   return {
@@ -38,7 +41,7 @@ export async function listUsers(req: Request, res: Response) {
 
     res.json(users.map(sanitizeUser));
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Erro ao listar usuários' });
+    return handleSafeError(res, error, 'Erro ao listar usuários');
   }
 }
 
@@ -52,7 +55,7 @@ export async function getUser(req: Request, res: Response) {
     }
     res.json(sanitizeUser(user));
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Erro ao buscar usuário' });
+    return handleSafeError(res, error, 'Erro ao buscar usuário');
   }
 }
 
@@ -63,8 +66,8 @@ export async function createUser(req: Request, res: Response) {
     if (!email || typeof email !== 'string' || !email.includes('@')) {
       return res.status(400).json({ error: 'E-mail válido é obrigatório' });
     }
-    if (!password || typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ error: 'A senha deve conter no mínimo 6 caracteres' });
+    if (!password || typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ error: `A senha deve conter no mínimo ${MIN_PASSWORD_LENGTH} caracteres` });
     }
     if (!name || typeof name !== 'string' || name.trim().length < 2) {
       return res.status(400).json({ error: 'Nome do usuário deve ter pelo menos 2 caracteres' });
@@ -100,7 +103,7 @@ export async function createUser(req: Request, res: Response) {
 
     res.status(201).json(sanitizeUser(user));
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Erro ao criar usuário' });
+    return handleSafeError(res, error, 'Erro ao criar usuário');
   }
 }
 
@@ -138,10 +141,12 @@ export async function updateUser(req: Request, res: Response) {
     }
 
     if (password) {
-      if (typeof password !== 'string' || password.length < 6) {
-        return res.status(400).json({ error: 'A nova senha deve ter no mínimo 6 caracteres' });
+      if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+        return res.status(400).json({ error: `A nova senha deve ter no mínimo ${MIN_PASSWORD_LENGTH} caracteres` });
       }
       updateData.password = await bcrypt.hash(password, 10);
+      updateData.failedLoginAttempts = 0;
+      updateData.lockedUntil = null;
     }
 
     if (phone !== undefined) {
@@ -150,7 +155,7 @@ export async function updateUser(req: Request, res: Response) {
 
     if (role !== undefined) {
       const validRoles = ['admin', 'barber', 'client'];
-      if (!validRoles.includes(role.toLowerCase())) {
+      if (typeof role !== 'string' || !validRoles.includes(role.toLowerCase())) {
         return res.status(400).json({ error: 'Perfil (role) inválido' });
       }
       updateData.role = role.toLowerCase();
@@ -160,14 +165,23 @@ export async function updateUser(req: Request, res: Response) {
       updateData.avatarUrl = avatarUrl ? String(avatarUrl).trim() : null;
     }
 
+    // Troca de senha ou de perfil encerra as sessões abertas desse usuário
+    const revokeSessions =
+      updateData.password !== undefined ||
+      (updateData.role !== undefined && updateData.role !== existing.role);
+    if (revokeSessions) {
+      updateData.tokenVersion = { increment: 1 };
+    }
+
     const updated = await prisma.user.update({
       where: { id },
       data: updateData,
     });
+    invalidateAuthCache(id);
 
     res.json(sanitizeUser(updated));
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Erro ao atualizar usuário' });
+    return handleSafeError(res, error, 'Erro ao atualizar usuário');
   }
 }
 
@@ -186,9 +200,10 @@ export async function deleteUser(req: Request, res: Response) {
     }
 
     await prisma.user.delete({ where: { id } });
+    invalidateAuthCache(id);
     res.json({ message: 'Usuário removido com sucesso' });
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Erro ao remover usuário' });
+    return handleSafeError(res, error, 'Erro ao remover usuário');
   }
 }
 

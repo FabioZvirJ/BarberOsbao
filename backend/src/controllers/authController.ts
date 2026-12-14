@@ -1,8 +1,32 @@
 import { Request, Response } from 'express';
+import crypto from 'crypto';
 import { prisma } from '../app';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { OAuth2Client } from 'google-auth-library';
 import { getJwtSecret } from '../middleware/auth';
+import { handleSafeError } from '../middleware/errorHandler';
+import { WhatsAppService } from '../services/whatsappService';
+import { normalizeBrPhone, isValidBrPhone, phoneVariants } from '../utils/phone';
+
+export const MIN_PASSWORD_LENGTH = 8;
+
+// Marcador para contas sem senha (Google, celular, convidado, bot).
+// Não é um hash bcrypt válido, então nenhuma senha digitada consegue casar com ele.
+export const UNUSABLE_PASSWORD = '!no-password-login';
+
+const MAX_FAILED_LOGINS = 5;
+const LOCK_MINUTES = 15;
+
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_MAX_REQUESTS_PER_WINDOW = 3;
+const OTP_REQUEST_WINDOW_MS = 15 * 60 * 1000;
+
+// Hash real usado só para igualar o tempo de resposta quando o e-mail não existe
+const DUMMY_HASH = bcrypt.hashSync('timing-equalizer-not-a-password', 10);
+
+const isProduction = () => process.env.NODE_ENV === 'production';
 
 function sanitizeUser(user: any) {
   return {
@@ -11,7 +35,7 @@ function sanitizeUser(user: any) {
     name: user.name || 'Usuário',
     phone: user.phone || '',
     role: user.role || 'client',
-    avatarUrl: user.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&width=150',
+    avatarUrl: user.avatarUrl || null,
     createdAt: user.createdAt,
   };
 }
@@ -22,6 +46,7 @@ function generateToken(user: any): string {
       userId: user.id,
       email: user.email,
       role: user.role || 'client',
+      tv: user.tokenVersion ?? 0,
     },
     getJwtSecret(),
     {
@@ -31,114 +56,148 @@ function generateToken(user: any): string {
   );
 }
 
+function sendSession(res: Response, user: any, status = 200) {
+  return res.status(status).json({ token: generateToken(user), user: sanitizeUser(user) });
+}
+
 // 1. Registro tradicional (Email + Senha)
 export async function register(req: Request, res: Response) {
   try {
-    const { email, password, name, phone, role } = req.body;
+    const { email, password, name, phone } = req.body;
 
     if (!email || typeof email !== 'string' || !email.includes('@')) {
       return res.status(400).json({ error: 'E-mail válido é obrigatório' });
     }
-    if (!password || typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ error: 'Senha deve conter no mínimo 6 caracteres' });
+    if (!password || typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ error: `Senha deve conter no mínimo ${MIN_PASSWORD_LENGTH} caracteres` });
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanName = (name || '').trim().slice(0, 100);
-    const cleanPhone = (phone || '').trim().slice(0, 30);
+    const cleanName = String(name || '').trim().slice(0, 100);
+    const cleanPhone = String(phone || '').trim().slice(0, 30);
 
-    // Evita escalada de privilégios não autorizada
-    // Contas criadas publicamente são sempre 'client'
-    const assignedRole = role === 'admin' ? 'client' : (role || 'client');
-
-    const existingUser = await prisma.user.findUnique({
-      where: { email: cleanEmail },
-    });
-
+    const existingUser = await prisma.user.findUnique({ where: { email: cleanEmail } });
     if (existingUser) {
       return res.status(409).json({ error: 'Já existe uma conta cadastrada com este e-mail' });
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
+    // Contas criadas publicamente são SEMPRE 'client'. Perfis de equipe só via /users (admin).
     const user = await prisma.user.create({
       data: {
         email: cleanEmail,
         password: hashedPassword,
         name: cleanName || 'Novo Cliente',
         phone: cleanPhone,
-        role: assignedRole,
+        role: 'client',
       },
     });
 
-    const token = generateToken(user);
-    res.status(201).json({
-      token,
-      user: sanitizeUser(user),
-    });
+    return sendSession(res, user, 201);
   } catch (error: any) {
-    res.status(500).json({ error: 'Erro ao registrar usuário' });
+    return handleSafeError(res, error, 'Erro ao registrar usuário');
   }
 }
 
-// 2. Login tradicional (Email + Senha)
+// 2. Login tradicional (Email + Senha) com bloqueio por conta
 export async function login(req: Request, res: Response) {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
       return res.status(400).json({ error: 'E-mail e senha são obrigatórios' });
     }
 
     const cleanEmail = email.trim().toLowerCase();
-
-    const user = await prisma.user.findUnique({
-      where: { email: cleanEmail },
-    });
+    const user = await prisma.user.findUnique({ where: { email: cleanEmail } });
 
     if (!user) {
+      // Custo semelhante ao caminho com usuário, para não revelar quais e-mails existem
+      await bcrypt.compare(password, DUMMY_HASH);
       return res.status(401).json({ error: 'E-mail ou senha incorretos' });
     }
 
-    const isMatch = await bcrypt.compare(password, user.password);
+    if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+      return res.status(429).json({
+        error: `Conta temporariamente bloqueada por excesso de tentativas. Tente novamente em ${LOCK_MINUTES} minutos.`,
+      });
+    }
+
+    const hasPassword = typeof user.password === 'string' && user.password.startsWith('$2');
+    const isMatch = hasPassword ? await bcrypt.compare(password, user.password) : false;
+
     if (!isMatch) {
+      const attempts = (user.failedLoginAttempts ?? 0) + 1;
+      const lock = attempts >= MAX_FAILED_LOGINS;
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          failedLoginAttempts: lock ? 0 : attempts,
+          lockedUntil: lock ? new Date(Date.now() + LOCK_MINUTES * 60 * 1000) : user.lockedUntil,
+        },
+      });
       return res.status(401).json({ error: 'E-mail ou senha incorretos' });
     }
 
-    const token = generateToken(user);
-    res.json({
-      token,
-      user: sanitizeUser(user),
-    });
+    if (user.failedLoginAttempts || user.lockedUntil) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginAttempts: 0, lockedUntil: null },
+      });
+    }
+
+    return sendSession(res, user);
   } catch (error: any) {
-    res.status(500).json({ error: 'Erro ao realizar login' });
+    return handleSafeError(res, error, 'Erro ao realizar login');
   }
 }
 
-// 3. Login com Google (OAuth)
+// 3. Login com Google: o e-mail vem do ID token assinado pelo Google, nunca do body.
+let googleClient: OAuth2Client | null = null;
+function getGoogleAudiences(): string[] {
+  return String(process.env.GOOGLE_CLIENT_ID || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 export async function googleLogin(req: Request, res: Response) {
   try {
-    const { email, name, avatarUrl } = req.body;
+    const { idToken } = req.body;
+    const audiences = getGoogleAudiences();
 
-    if (!email || typeof email !== 'string' || !email.includes('@')) {
-      return res.status(400).json({ error: 'Dados da conta Google inválidos' });
+    if (audiences.length === 0) {
+      return res.status(503).json({ error: 'Login com Google não está configurado no servidor' });
+    }
+    if (!idToken || typeof idToken !== 'string') {
+      return res.status(400).json({ error: 'Token do Google ausente' });
     }
 
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanName = (name || '').trim().slice(0, 100);
-    const cleanAvatar = avatarUrl && typeof avatarUrl === 'string' ? avatarUrl.trim() : null;
+    googleClient ??= new OAuth2Client();
+    let payload;
+    try {
+      const ticket = await googleClient.verifyIdToken({ idToken, audience: audiences });
+      payload = ticket.getPayload();
+    } catch {
+      return res.status(401).json({ error: 'Token do Google inválido ou expirado' });
+    }
 
-    let user = await prisma.user.findUnique({
-      where: { email: cleanEmail },
-    });
+    if (!payload?.email || payload.email_verified !== true) {
+      return res.status(401).json({ error: 'E-mail da conta Google não verificado' });
+    }
+
+    const cleanEmail = payload.email.trim().toLowerCase();
+    const cleanName = String(payload.name || '').trim().slice(0, 100);
+    const cleanAvatar = typeof payload.picture === 'string' ? payload.picture : null;
+
+    let user = await prisma.user.findUnique({ where: { email: cleanEmail } });
 
     if (!user) {
-      // Cria nova conta associada ao Google
-      const randomPassword = await bcrypt.hash(`google_${Date.now()}_${Math.random()}`, 10);
       user = await prisma.user.create({
         data: {
           email: cleanEmail,
-          password: randomPassword,
+          password: UNUSABLE_PASSWORD,
           name: cleanName || 'Usuário Google',
           avatarUrl: cleanAvatar,
           role: 'client',
@@ -151,88 +210,145 @@ export async function googleLogin(req: Request, res: Response) {
       });
     }
 
-    const token = generateToken(user);
-    res.json({
-      token,
-      user: sanitizeUser(user),
-    });
+    return sendSession(res, user);
   } catch (error: any) {
-    res.status(500).json({ error: 'Erro ao autenticar com Google' });
+    return handleSafeError(res, error, 'Erro ao autenticar com Google');
   }
 }
 
-// 4. Login com Celular / WhatsApp
-export async function phoneLogin(req: Request, res: Response) {
+// 4a. Login por celular, passo 1: gera e envia o código pelo WhatsApp
+function otpHash(phone: string, code: string): string {
+  return crypto.createHmac('sha256', getJwtSecret()).update(`${phone}:${code}`).digest('hex');
+}
+
+export async function requestPhoneOtp(req: Request, res: Response) {
   try {
-    const { phone, name } = req.body;
-
-    if (!phone || typeof phone !== 'string') {
-      return res.status(400).json({ error: 'Número de telefone é obrigatório' });
-    }
-
-    const cleanDigits = phone.replace(/\D/g, '');
-    if (cleanDigits.length < 10) {
+    const national = normalizeBrPhone(req.body?.phone);
+    if (!isValidBrPhone(national)) {
       return res.status(400).json({ error: 'Número de celular inválido' });
     }
 
-    const phoneEmail = `cel_${cleanDigits}@phone.barberosbao.com.br`;
+    const recent = await prisma.phoneOtp.count({
+      where: { phone: national, createdAt: { gte: new Date(Date.now() - OTP_REQUEST_WINDOW_MS) } },
+    });
+    if (recent >= OTP_MAX_REQUESTS_PER_WINDOW) {
+      return res.status(429).json({ error: 'Muitos códigos solicitados para este número. Aguarde alguns minutos.' });
+    }
 
-    let user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { phone: cleanDigits },
-          { email: phoneEmail },
-        ],
+    const whatsappConfigured = WhatsAppService.isConfigured();
+    if (isProduction() && !whatsappConfigured) {
+      return res.status(503).json({ error: 'Envio de código por WhatsApp indisponível no momento' });
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+
+    // Só um código válido por número
+    await prisma.phoneOtp.deleteMany({ where: { phone: national, consumedAt: null } });
+    await prisma.phoneOtp.create({
+      data: {
+        phone: national,
+        codeHash: otpHash(national, code),
+        expiresAt: new Date(Date.now() + OTP_TTL_MS),
       },
     });
 
+    const sendResult = await WhatsAppService.sendMessage(
+      national,
+      `🔐 *BarberOsbao*\n\nSeu código de acesso é: *${code}*\n\nEle expira em 5 minutos. Não compartilhe com ninguém.`,
+    );
+    if (!sendResult.success) {
+      return res.status(502).json({ error: 'Não foi possível enviar o código. Tente novamente.' });
+    }
+
+    // Em desenvolvimento, sem WhatsApp configurado, o código volta na resposta para teste.
+    return res.json({
+      sent: true,
+      expiresInSeconds: OTP_TTL_MS / 1000,
+      ...(!isProduction() && !whatsappConfigured ? { devCode: code } : {}),
+    });
+  } catch (error: any) {
+    return handleSafeError(res, error, 'Erro ao enviar código');
+  }
+}
+
+// 4b. Login por celular, passo 2: confere o código e autentica
+export async function phoneLogin(req: Request, res: Response) {
+  try {
+    const { name, code } = req.body;
+    const national = normalizeBrPhone(req.body?.phone);
+
+    if (!isValidBrPhone(national)) {
+      return res.status(400).json({ error: 'Número de celular inválido' });
+    }
+    if (!code || typeof code !== 'string' || !/^\d{6}$/.test(code.trim())) {
+      return res.status(400).json({ error: 'Informe o código de 6 dígitos' });
+    }
+
+    const otp = await prisma.phoneOtp.findFirst({
+      where: { phone: national, consumedAt: null },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!otp || otp.expiresAt.getTime() < Date.now() || otp.attempts >= OTP_MAX_ATTEMPTS) {
+      return res.status(401).json({ error: 'Código expirado ou inválido. Solicite um novo código.' });
+    }
+
+    const expected = Buffer.from(otp.codeHash, 'hex');
+    const received = Buffer.from(otpHash(national, code.trim()), 'hex');
+    const valid = expected.length === received.length && crypto.timingSafeEqual(expected, received);
+
+    if (!valid) {
+      await prisma.phoneOtp.update({ where: { id: otp.id }, data: { attempts: { increment: 1 } } });
+      return res.status(401).json({ error: 'Código de validação incorreto' });
+    }
+
+    await prisma.phoneOtp.update({ where: { id: otp.id }, data: { consumedAt: new Date() } });
+
+    const phoneEmail = `cel_${national}@phone.barberosbao.com.br`;
+    let user = await prisma.user.findFirst({
+      where: {
+        OR: [{ phone: { in: phoneVariants(national) } }, { email: phoneEmail }],
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
     if (!user) {
-      const randomPassword = await bcrypt.hash(`phone_${cleanDigits}_${Date.now()}`, 10);
       user = await prisma.user.create({
         data: {
           email: phoneEmail,
-          phone: cleanDigits,
-          password: randomPassword,
-          name: (name || '').trim().slice(0, 100) || `Cliente (${cleanDigits.slice(-4)})`,
+          phone: national,
+          password: UNUSABLE_PASSWORD,
+          name: String(name || '').trim().slice(0, 100) || `Cliente (${national.slice(-4)})`,
           role: 'client',
         },
       });
     }
 
-    const token = generateToken(user);
-    res.json({
-      token,
-      user: sanitizeUser(user),
-    });
+    return sendSession(res, user);
   } catch (error: any) {
-    res.status(500).json({ error: 'Erro ao autenticar por celular' });
+    return handleSafeError(res, error, 'Erro ao autenticar por celular');
   }
 }
 
-// 5. Acesso Rápido / Convidado
+// 5. Acesso Rápido / Convidado (rate limit dedicado nas rotas)
 export async function guestLogin(req: Request, res: Response) {
   try {
-    const guestId = Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
+    const guestId = crypto.randomBytes(8).toString('hex');
     const guestEmail = `guest_${guestId}@guest.barberosbao.com.br`;
-    const randomPassword = await bcrypt.hash(`guest_${guestId}`, 10);
-    const clientName = (req.body?.name || '').trim().slice(0, 100) || 'Cliente Convidado';
+    const clientName = String(req.body?.name || '').trim().slice(0, 100) || 'Cliente Convidado';
 
     const user = await prisma.user.create({
       data: {
         email: guestEmail,
-        password: randomPassword,
+        password: UNUSABLE_PASSWORD,
         name: clientName,
         role: 'client',
       },
     });
 
-    const token = generateToken(user);
-    res.json({
-      token,
-      user: sanitizeUser(user),
-    });
+    return sendSession(res, user);
   } catch (error: any) {
-    res.status(500).json({ error: 'Erro ao gerar acesso de convidado' });
+    return handleSafeError(res, error, 'Erro ao gerar acesso de convidado');
   }
 }
 
@@ -244,16 +360,13 @@ export async function me(req: Request, res: Response) {
       return res.status(401).json({ error: 'Não autenticado' });
     }
 
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-    });
-
+    const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) {
       return res.status(404).json({ error: 'Usuário não encontrado' });
     }
 
     res.json(sanitizeUser(user));
   } catch (error: any) {
-    res.status(500).json({ error: 'Erro ao buscar perfil' });
+    return handleSafeError(res, error, 'Erro ao buscar perfil');
   }
 }

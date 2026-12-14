@@ -43,11 +43,18 @@ async function main() {
     }
   }
 
-  // Seed default admin and client users
+  // Seed default admin and client users.
+  // Senhas vêm do ambiente. O padrão '123456' só existe fora de produção (testes locais).
+  const isProduction = process.env.NODE_ENV === 'production';
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD || (isProduction ? '' : '123456');
+  const clientPassword = process.env.SEED_CLIENT_PASSWORD || (isProduction ? '' : '123456');
+  if (isProduction && adminPassword.length < 12) {
+    throw new Error('Em produção defina SEED_ADMIN_PASSWORD com pelo menos 12 caracteres antes de rodar o seed.');
+  }
   const bcrypt = await import('bcryptjs');
   const adminExists = await prisma.user.findUnique({ where: { email: 'admin@barberosbao.com.br' } });
   if (!adminExists) {
-    const adminHash = await bcrypt.default.hash('123456', 10);
+    const adminHash = await bcrypt.default.hash(adminPassword, 10);
     await prisma.user.create({
       data: {
         email: 'admin@barberosbao.com.br',
@@ -60,9 +67,10 @@ async function main() {
     console.log('Seeded admin user (admin@barberosbao.com.br)');
   }
 
+  // Conta demo de cliente: em produção só é criada se SEED_CLIENT_PASSWORD for definida
   const clientExists = await prisma.user.findUnique({ where: { email: 'cliente@barberosbao.com.br' } });
-  if (!clientExists) {
-    const clientHash = await bcrypt.default.hash('123456', 10);
+  if (!clientExists && clientPassword) {
+    const clientHash = await bcrypt.default.hash(clientPassword, 10);
     await prisma.user.create({
       data: {
         email: 'cliente@barberosbao.com.br',
