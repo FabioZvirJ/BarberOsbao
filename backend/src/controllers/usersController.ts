@@ -4,6 +4,7 @@ import { prisma } from '../app';
 import { handleSafeError } from '../middleware/errorHandler';
 import { invalidateAuthCache } from '../middleware/auth';
 import { MIN_PASSWORD_LENGTH } from './authController';
+import { parsePagination } from '../utils/pagination';
 
 function sanitizeUser(user: any) {
   return {
@@ -34,11 +35,13 @@ export async function listUsers(req: Request, res: Response) {
       ];
     }
 
-    const users = await prisma.user.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-    });
+    const { limit, offset } = parsePagination(req.query, { defaultLimit: 2000, maxLimit: 5000 });
+    const [total, users] = await Promise.all([
+      prisma.user.count({ where }),
+      prisma.user.findMany({ where, orderBy: { createdAt: 'desc' }, take: limit, skip: offset }),
+    ]);
 
+    res.setHeader('X-Total-Count', String(total));
     res.json(users.map(sanitizeUser));
   } catch (error: any) {
     return handleSafeError(res, error, 'Erro ao listar usuários');

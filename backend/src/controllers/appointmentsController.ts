@@ -4,6 +4,7 @@ import { prisma } from '../app';
 import { handleSafeError } from '../middleware/errorHandler';
 import { isStaff } from '../middleware/auth';
 import { phoneVariants } from '../utils/phone';
+import { parsePagination } from '../utils/pagination';
 
 const VALID_STATUSES = [
   'Pendente', 'Agendado', 'Confirmado', 'Em Aberto', 'Em Andamento',
@@ -88,8 +89,10 @@ export async function listAppointments(req: Request, res: Response) {
       and.push(await ownAppointmentsFilter(req.user!.userId));
     }
 
-    const take = Math.min(Math.max(parseInt(String(limit ?? DEFAULT_LIMIT), 10) || DEFAULT_LIMIT, 1), MAX_LIMIT);
-    const skip = Math.max(parseInt(String(offset ?? 0), 10) || 0, 0);
+    const { limit: take, offset: skip } = parsePagination(
+      { limit, offset },
+      { defaultLimit: DEFAULT_LIMIT, maxLimit: MAX_LIMIT },
+    );
 
     const where: Prisma.AppointmentWhereInput = and.length ? { AND: and } : {};
     const [appointments, total] = await Promise.all([

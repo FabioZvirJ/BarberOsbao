@@ -1,10 +1,27 @@
 import { Request, Response } from 'express';
 import { prisma } from '../app';
 import { handleSafeError } from '../middleware/errorHandler';
+import { parsePagination } from '../utils/pagination';
 
-export async function listClients(_req: Request, res: Response) {
+// GET /clients?search=&limit=&offset= (total em X-Total-Count)
+export async function listClients(req: Request, res: Response) {
   try {
-    const clients = await prisma.client.findMany({ orderBy: { createdAt: 'desc' } });
+    const { limit, offset } = parsePagination(req.query, { defaultLimit: 2000, maxLimit: 5000 });
+    const where: any = {};
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '';
+    if (search) {
+      where.OR = [
+        { name: { contains: search, mode: 'insensitive' } },
+        { email: { contains: search, mode: 'insensitive' } },
+        { phone: { contains: search } },
+      ];
+    }
+
+    const [total, clients] = await Promise.all([
+      prisma.client.count({ where }),
+      prisma.client.findMany({ where, orderBy: { createdAt: 'desc' }, take: limit, skip: offset }),
+    ]);
+    res.setHeader('X-Total-Count', String(total));
     res.json(clients);
   } catch (error: any) {
     return handleSafeError(res, error);
