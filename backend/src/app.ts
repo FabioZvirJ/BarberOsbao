@@ -21,6 +21,8 @@ import clubRoutes from './routes/club';
 import branchesRoutes from './routes/branches';
 import usersRoutes from './routes/users';
 import whatsappRoutes from './routes/whatsapp';
+import auditRoutes from './routes/audit';
+import { auditLog } from './middleware/audit';
 const swaggerUi = require('swagger-ui-express');
 import swaggerSpec from './swagger';
 
@@ -96,6 +98,7 @@ app.use(
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
+    exposedHeaders: ['X-Total-Count'],
   }),
 );
 
@@ -116,12 +119,15 @@ const authLimiter = rateLimit({
   max: 20, // máx 20 tentativas de login/registro a cada 15 min
   standardHeaders: true,
   legacyHeaders: false,
-  skip: () => process.env.NODE_ENV === 'test',
+  // /refresh, /logout e /me têm limite próprio ou exigem token: não contam como tentativa de login
+  skip: (req) =>
+    process.env.NODE_ENV === 'test' || ['/refresh', '/logout', '/me'].includes(req.path),
   message: { error: 'Muitas tentativas de autenticação. Tente novamente em 15 minutos.' },
 });
 app.use('/auth', authLimiter);
 
-// 8. Registro de Rotas
+// 8. Auditoria das alterações da equipe + registro de rotas
+app.use(auditLog);
 app.use('/auth', authRoutes);
 app.use('/clients', clientsRoutes);
 app.use('/appointments', appointmentsRoutes);
@@ -137,6 +143,7 @@ app.use('/payments', paymentsRoutes);
 app.use('/branches', branchesRoutes);
 app.use('/users', usersRoutes);
 app.use('/webhook/whatsapp', whatsappRoutes);
+app.use('/audit-logs', auditRoutes);
 
 // 9. Documentação Swagger apenas em ambiente não-produção
 if (process.env.NODE_ENV !== 'production') {

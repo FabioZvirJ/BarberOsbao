@@ -19,6 +19,8 @@ const tables = [
   'Branch',
   'PhoneOtp',
   'BotSession',
+  'RefreshToken',
+  'AuditLog',
 ];
 
 async function enableRLS() {

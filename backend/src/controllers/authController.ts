@@ -2,11 +2,11 @@ import { Request, Response } from 'express';
 import crypto from 'crypto';
 import { prisma } from '../app';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import { OAuth2Client } from 'google-auth-library';
 import { getJwtSecret } from '../middleware/auth';
 import { handleSafeError } from '../middleware/errorHandler';
 import { WhatsAppService } from '../services/whatsappService';
+import { issueSession, rotateSession, revokeSession } from '../services/sessionService';
 import { normalizeBrPhone, isValidBrPhone, phoneVariants } from '../utils/phone';
 
 export const MIN_PASSWORD_LENGTH = 8;
@@ -40,24 +40,9 @@ function sanitizeUser(user: any) {
   };
 }
 
-function generateToken(user: any): string {
-  return jwt.sign(
-    {
-      userId: user.id,
-      email: user.email,
-      role: user.role || 'client',
-      tv: user.tokenVersion ?? 0,
-    },
-    getJwtSecret(),
-    {
-      algorithm: 'HS256',
-      expiresIn: '7d',
-    },
-  );
-}
-
-function sendSession(res: Response, user: any, status = 200) {
-  return res.status(status).json({ token: generateToken(user), user: sanitizeUser(user) });
+async function sendSession(res: Response, user: any, status = 200) {
+  const tokens = await issueSession(user);
+  return res.status(status).json({ ...tokens, user: sanitizeUser(user) });
 }
 
 // 1. Registro tradicional (Email + Senha)
@@ -352,7 +337,30 @@ export async function guestLogin(req: Request, res: Response) {
   }
 }
 
-// 6. Perfil autenticado (/auth/me)
+// 6. Renovação da sessão: troca o refresh token por um par novo
+export async function refresh(req: Request, res: Response) {
+  try {
+    const result = await rotateSession(req.body?.refreshToken);
+    if (!result.ok) {
+      return res.status(401).json({ error: result.error });
+    }
+    return res.json(result.tokens);
+  } catch (error: any) {
+    return handleSafeError(res, error, 'Erro ao renovar sessão');
+  }
+}
+
+// 7. Logout: encerra a sessão deste dispositivo no servidor
+export async function logout(req: Request, res: Response) {
+  try {
+    await revokeSession(req.body?.refreshToken);
+    return res.status(204).end();
+  } catch (error: any) {
+    return handleSafeError(res, error, 'Erro ao encerrar sessão');
+  }
+}
+
+// 8. Perfil autenticado (/auth/me)
 export async function me(req: Request, res: Response) {
   try {
     const userId = req.user?.userId;

@@ -22,7 +22,8 @@ model User {
   lockedUntil         DateTime?
   createdAt           DateTime  @default(now())
 
-  appointments Appointment[]
+  appointments  Appointment[]
+  refreshTokens RefreshToken[]
 
   @@index([phone])
 }
@@ -285,4 +286,41 @@ model BotSession {
   updatedAt DateTime @updatedAt
 
   @@index([updatedAt])
+}
+
+// Refresh tokens opacos (só o SHA-256 fica no banco). Cada uso troca o token
+// por um novo da mesma família; reusar um token já trocado derruba a família.
+model RefreshToken {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash    String    @unique
+  familyId     String
+  tokenVersion Int       @default(0)
+  expiresAt    DateTime
+  // Trocado por um token novo (renovação normal)
+  rotatedAt    DateTime?
+  // Encerrado (logout, troca de senha ou suspeita de roubo): nunca mais vale
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+// Registro das alterações feitas pela equipe (admin/barbeiro). Sem corpo da requisição.
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  userEmail  String?
+  role       String?
+  method     String
+  path       String
+  statusCode Int
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
 }
