@@ -1,52 +1,39 @@
 import { Request, Response } from 'express';
 import { prisma } from '../app';
+import { handleSafeError } from '../middleware/errorHandler';
 
+// Todas as somas/contagens acontecem no banco: nada de carregar tabelas inteiras na memória.
 export async function getDashboardMetrics(_req: Request, res: Response) {
   try {
+    const now = new Date();
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+
     const [
       totalClients,
       totalAppointments,
-      appointments,
-      transactions,
-      products,
-      plans,
+      todayAppointmentsCount,
+      recentAppointments,
+      totalsByType,
+      lowStockRows,
+      activePlans,
     ] = await Promise.all([
       prisma.client.count({ where: { status: 'active' } }),
       prisma.appointment.count(),
-      prisma.appointment.findMany({
-        orderBy: { dateTime: 'desc' },
-        take: 10,
-      }),
-      prisma.financialTransaction.findMany(),
-      prisma.product.findMany(),
-      prisma.plan.findMany(),
+      prisma.appointment.count({ where: { dateTime: { gte: startOfDay, lte: endOfDay } } }),
+      prisma.appointment.findMany({ orderBy: { dateTime: 'desc' }, take: 10 }),
+      prisma.financialTransaction.groupBy({ by: ['type'], _sum: { amount: true } }),
+      // Comparação entre duas colunas (stock <= minStock) não é expressável no where do Prisma
+      prisma.$queryRaw<Array<{ count: bigint | number }>>`
+        SELECT COUNT(*) AS count FROM "Product" WHERE "stock" <= "minStock"`,
+      prisma.plan.count({ where: { status: true } }),
     ]);
 
-    // Calculate revenue from completed appointments and transactions
-    const totalRevenue = transactions
-      .filter((t) => t.type === 'Receita')
-      .reduce((acc, t) => acc + t.amount, 0);
-
-    const totalExpenses = transactions
-      .filter((t) => t.type === 'Despesa')
-      .reduce((acc, t) => acc + t.amount, 0);
-
-    // Products low stock
-    const lowStockCount = products.filter((p) => p.stock <= p.minStock).length;
-
-    // Today's appointments
-    const now = new Date();
-    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
-
-    const todayAppointmentsCount = await prisma.appointment.count({
-      where: {
-        dateTime: {
-          gte: startOfDay,
-          lte: endOfDay,
-        },
-      },
-    });
+    const sumOf = (type: string) =>
+      totalsByType.find((t) => t.type === type)?._sum.amount ?? 0;
+    const totalRevenue = sumOf('Receita');
+    const totalExpenses = sumOf('Despesa');
+    const lowStockProducts = Number(lowStockRows[0]?.count ?? 0);
 
     res.json({
       totalRevenue,
@@ -58,12 +45,11 @@ export async function getDashboardMetrics(_req: Request, res: Response) {
       totalClients,
       newClientsCount: totalClients,
       averageRating: 4.9,
-      lowStockProducts: lowStockCount,
-      activePlans: plans.filter((p) => p.status).length,
-      recentAppointments: appointments,
+      lowStockProducts,
+      activePlans,
+      recentAppointments,
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
-

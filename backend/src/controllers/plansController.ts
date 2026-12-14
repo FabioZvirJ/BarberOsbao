@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { prisma } from '../app';
+import { handleSafeError } from '../middleware/errorHandler';
 
 function serializePlan(plan: any) {
   return {
@@ -15,7 +16,7 @@ export async function listPlans(_req: Request, res: Response) {
     });
     res.json(plans.map(serializePlan));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -25,7 +26,7 @@ export async function getPlan(req: Request, res: Response) {
     if (!plan) return res.status(404).json({ error: 'Plano não encontrado' });
     res.json(serializePlan(plan));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -61,7 +62,7 @@ export async function createPlan(req: Request, res: Response) {
 
     res.status(201).json(serializePlan(plan));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -98,7 +99,7 @@ export async function updatePlan(req: Request, res: Response) {
 
     res.json(serializePlan(plan));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -107,7 +108,7 @@ export async function deletePlan(req: Request, res: Response) {
     await prisma.plan.delete({ where: { id: req.params.id } });
     res.json({ message: 'Plano removido com sucesso' });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { prisma } from '../app';
+import { handleSafeError } from '../middleware/errorHandler';
 
 export async function listServices(req: Request, res: Response) {
   try {
@@ -11,7 +12,7 @@ export async function listServices(req: Request, res: Response) {
     });
     res.json(services);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -21,7 +22,7 @@ export async function getService(req: Request, res: Response) {
     if (!service) return res.status(404).json({ error: 'Serviço não encontrado' });
     res.json(service);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -65,7 +66,7 @@ export async function createService(req: Request, res: Response) {
 
     res.status(201).json(service);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -107,7 +108,7 @@ export async function updateService(req: Request, res: Response) {
 
     res.json(service);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -131,7 +132,7 @@ export async function updateServicesOrder(req: Request, res: Response) {
     });
     res.json(updated);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -140,6 +141,6 @@ export async function deleteService(req: Request, res: Response) {
     await prisma.service.delete({ where: { id: req.params.id } });
     res.json({ message: 'Serviço removido com sucesso' });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }

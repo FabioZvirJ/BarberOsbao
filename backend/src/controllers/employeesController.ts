@@ -1,16 +1,33 @@
 import { Request, Response } from 'express';
 import { prisma } from '../app';
+import { handleSafeError } from '../middleware/errorHandler';
+import { isStaff } from '../middleware/auth';
 
-function serializeEmployee(emp: any, isAdmin: boolean = false) {
+function safeJsonArray(value: any): any[] {
+  if (typeof value !== 'string') return Array.isArray(value) ? value : [];
+  try {
+    const parsed = JSON.parse(value || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function serializeEmployee(emp: any, isAdmin: boolean = false, staff: boolean = false) {
   const data: any = {
     ...emp,
-    specialties: typeof emp.specialties === 'string' ? JSON.parse(emp.specialties || '[]') : emp.specialties,
-    diasDisponiveis: typeof emp.diasDisponiveis === 'string' ? JSON.parse(emp.diasDisponiveis || '[]') : emp.diasDisponiveis,
-    folgas: typeof emp.folgas === 'string' ? JSON.parse(emp.folgas || '[]') : emp.folgas,
+    specialties: safeJsonArray(emp.specialties),
+    diasDisponiveis: safeJsonArray(emp.diasDisponiveis),
+    folgas: safeJsonArray(emp.folgas),
   };
   if (!isAdmin) {
     delete data.cpf;
     delete data.commissionRate;
+  }
+  // Rota pública (app cliente / anônimo): sem contato pessoal do profissional
+  if (!staff) {
+    delete data.phone;
+    delete data.email;
   }
   return data;
 }
@@ -24,9 +41,9 @@ export async function listEmployees(req: Request, res: Response) {
       include: { branch: true },
       orderBy: { createdAt: 'desc' },
     });
-    res.json(employees.map(emp => serializeEmployee(emp, isAdmin)));
+    res.json(employees.map(emp => serializeEmployee(emp, isAdmin, isStaff(req))));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -35,9 +52,9 @@ export async function getEmployee(req: Request, res: Response) {
     const isAdmin = (req as any).user?.role === 'admin';
     const employee = await prisma.employee.findUnique({ where: { id: req.params.id } });
     if (!employee) return res.status(404).json({ error: 'Funcionário não encontrado' });
-    res.json(serializeEmployee(employee, isAdmin));
+    res.json(serializeEmployee(employee, isAdmin, isStaff(req)));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -85,9 +102,9 @@ export async function createEmployee(req: Request, res: Response) {
       },
     });
 
-    res.status(201).json(serializeEmployee(employee));
+    res.status(201).json(serializeEmployee(employee, true, true));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -137,9 +154,9 @@ export async function updateEmployee(req: Request, res: Response) {
       data,
     });
 
-    res.json(serializeEmployee(employee));
+    res.json(serializeEmployee(employee, true, true));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -148,7 +165,7 @@ export async function deleteEmployee(req: Request, res: Response) {
     await prisma.employee.delete({ where: { id: req.params.id } });
     res.json({ message: 'Funcionário removido com sucesso' });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 

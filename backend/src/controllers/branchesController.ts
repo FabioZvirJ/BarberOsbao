@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { prisma } from '../app';
+import { handleSafeError } from '../middleware/errorHandler';
 
 function generateSlug(text: string): string {
   return text
@@ -28,7 +29,7 @@ export async function listBranches(req: Request, res: Response) {
 
     res.json(branches);
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Erro ao listar filiais' });
+    return handleSafeError(res, error, 'Erro ao listar filiais');
   }
 }
 
@@ -56,7 +57,7 @@ export async function getBranch(req: Request, res: Response) {
 
     res.json(branch);
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Erro ao buscar filial' });
+    return handleSafeError(res, error, 'Erro ao buscar filial');
   }
 }
 
@@ -101,7 +102,7 @@ export async function createBranch(req: Request, res: Response) {
 
     res.status(201).json(branch);
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Erro ao criar filial' });
+    return handleSafeError(res, error, 'Erro ao criar filial');
   }
 }
 
@@ -141,7 +142,7 @@ export async function updateBranch(req: Request, res: Response) {
 
     res.json(updated);
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Erro ao atualizar filial' });
+    return handleSafeError(res, error, 'Erro ao atualizar filial');
   }
 }
 
@@ -162,7 +163,7 @@ export async function deleteBranch(req: Request, res: Response) {
 
     res.json({ message: 'Filial desativada com sucesso' });
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Erro ao desativar filial' });
+    return handleSafeError(res, error, 'Erro ao desativar filial');
   }
 }
 

@@ -7,7 +7,7 @@ import {
   listMembers,
   createMember,
 } from '../controllers/clubController';
-import { requireAuth, requireRole } from '../middleware/auth';
+import { requireAuth, requireRole, STAFF_ROLES } from '../middleware/auth';
 
 const router = Router();
 
@@ -18,7 +18,8 @@ router.post('/benefits', requireRole(['admin']), createBenefit);
 router.put('/benefits/:id', requireRole(['admin']), updateBenefit);
 router.delete('/benefits/:id', requireRole(['admin']), deleteBenefit);
 
-router.get('/members', listMembers);
-router.post('/members', createMember);
+// Membros têm dados pessoais e pontos: leitura pela equipe, criação só admin
+router.get('/members', requireRole(STAFF_ROLES), listMembers);
+router.post('/members', requireRole(['admin']), createMember);
 
 export default router;

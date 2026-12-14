@@ -1,12 +1,13 @@
 import { Request, Response } from 'express';
 import { prisma } from '../app';
+import { handleSafeError } from '../middleware/errorHandler';
 
 export async function listClients(_req: Request, res: Response) {
   try {
     const clients = await prisma.client.findMany({ orderBy: { createdAt: 'desc' } });
     res.json(clients);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -16,7 +17,7 @@ export async function getClient(req: Request, res: Response) {
     if (!client) return res.status(404).json({ error: 'Cliente não encontrado' });
     res.json(client);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -40,7 +41,7 @@ export async function createClient(req: Request, res: Response) {
     });
     res.status(201).json(client);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -65,7 +66,7 @@ export async function updateClient(req: Request, res: Response) {
     });
     res.json(client);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -74,6 +75,6 @@ export async function deleteClient(req: Request, res: Response) {
     await prisma.client.delete({ where: { id: req.params.id } });
     res.json({ message: 'Cliente removido com sucesso' });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }

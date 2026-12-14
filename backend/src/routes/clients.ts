@@ -8,12 +8,13 @@ import {
   deleteClient,
 } from '../controllers/clientsController';
 import { validateRequest } from '../middleware/validate';
-import { requireAuth, requireRole } from '../middleware/auth';
+import { requireAuth, requireRole, STAFF_ROLES } from '../middleware/auth';
 
 const router = Router();
 
-// Todas as rotas de clientes exigem autenticação
+// Cadastro de clientes (dados pessoais): só a equipe da barbearia
 router.use(requireAuth);
+router.use(requireRole(STAFF_ROLES));
 
 router.get('/', listClients);
 router.get('/:id', [param('id').notEmpty()], validateRequest, getClient);

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { prisma } from '../app';
+import { handleSafeError } from '../middleware/errorHandler';
 
 export async function listProducts(_req: Request, res: Response) {
   try {
@@ -8,7 +9,7 @@ export async function listProducts(_req: Request, res: Response) {
     });
     res.json(products);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -18,7 +19,7 @@ export async function getProduct(req: Request, res: Response) {
     if (!product) return res.status(404).json({ error: 'Produto não encontrado' });
     res.json(product);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -62,7 +63,7 @@ export async function createProduct(req: Request, res: Response) {
 
     res.status(201).json(product);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -105,7 +106,7 @@ export async function updateProduct(req: Request, res: Response) {
 
     res.json(product);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -114,7 +115,7 @@ export async function deleteProduct(req: Request, res: Response) {
     await prisma.product.delete({ where: { id: req.params.id } });
     res.json({ message: 'Produto removido com sucesso' });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -125,7 +126,7 @@ export async function listStockMovements(_req: Request, res: Response) {
     });
     res.json(movements);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -171,7 +172,7 @@ export async function createStockMovement(req: Request, res: Response) {
 
     res.status(201).json(movement);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { prisma } from '../app';
+import { handleSafeError } from '../middleware/errorHandler';
 
 function formatCategory(c: any) {
   return {
@@ -16,7 +17,7 @@ export async function listCategories(_req: Request, res: Response) {
     });
     res.json(categories.map(formatCategory));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -40,7 +41,7 @@ export async function createCategory(req: Request, res: Response) {
 
     res.status(201).json(formatCategory(category));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -63,7 +64,7 @@ export async function updateCategory(req: Request, res: Response) {
 
     res.json(formatCategory(category));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -87,7 +88,7 @@ export async function updateCategoriesOrder(req: Request, res: Response) {
     });
     res.json(updated);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -96,7 +97,7 @@ export async function deleteCategory(req: Request, res: Response) {
     await prisma.category.delete({ where: { id: req.params.id } });
     res.json({ message: 'Categoria removida com sucesso' });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 

@@ -2,11 +2,13 @@ import { Router } from 'express';
 import { body, param } from 'express-validator';
 import { listPayments, getPayment, createPayment } from '../controllers/paymentsController';
 import { validateRequest } from '../middleware/validate';
-import { requireAuth } from '../middleware/auth';
+import { requireAuth, requireRole } from '../middleware/auth';
 
 const router = Router();
 
+// Pagamentos geram lançamentos financeiros: mesma regra do /financial (só admin)
 router.use(requireAuth);
+router.use(requireRole(['admin']));
 
 router.get('/', listPayments);
 router.get('/:id', [param('id').notEmpty()], validateRequest, getPayment);

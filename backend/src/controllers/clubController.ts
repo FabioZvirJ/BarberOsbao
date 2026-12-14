@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { prisma } from '../app';
+import { handleSafeError } from '../middleware/errorHandler';
 
 function formatBenefit(b: any) {
   return {
@@ -21,7 +22,7 @@ export async function listBenefits(_req: Request, res: Response) {
     });
     res.json(benefits.map(formatBenefit));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -45,7 +46,7 @@ export async function createBenefit(req: Request, res: Response) {
     });
     res.status(201).json(formatBenefit(benefit));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -67,7 +68,7 @@ export async function updateBenefit(req: Request, res: Response) {
     });
     res.json(formatBenefit(benefit));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -76,7 +77,7 @@ export async function deleteBenefit(req: Request, res: Response) {
     await prisma.clubBenefit.delete({ where: { id: req.params.id } });
     res.json({ message: 'Benefício removido com sucesso' });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -87,7 +88,7 @@ export async function listMembers(_req: Request, res: Response) {
     });
     res.json(members);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -110,7 +111,7 @@ export async function createMember(req: Request, res: Response) {
     });
     res.status(201).json(member);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 

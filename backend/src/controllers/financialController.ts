@@ -1,8 +1,10 @@
 import { Request, Response } from 'express';
 import { prisma } from '../app';
+import { handleSafeError } from '../middleware/errorHandler';
 
+// Data no fuso da aplicação (toISOString() usava UTC e mudava o dia à noite)
 function formatDate(d: Date): string {
-  return d.toISOString().split('T')[0];
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function formatTime(d: Date): string {
@@ -21,7 +23,7 @@ export async function listTransactions(_req: Request, res: Response) {
     }));
     res.json(formatted);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -51,19 +53,39 @@ export async function createTransaction(req: Request, res: Response) {
       date: formatDate(new Date(transaction.date)),
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
 // Financial Summary
+const isIncomeType = (type: string) => {
+  const t = (type || '').toLowerCase();
+  return t.includes('receita') || t === 'income';
+};
+
 export async function getSummary(_req: Request, res: Response) {
   try {
     const now = new Date();
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const startOfHistory = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+    const since = startOfHistory < startOfMonth ? startOfHistory : startOfMonth;
 
-    const transactions = await prisma.financialTransaction.findMany();
-    const bills = await prisma.bill.findMany();
+    // Só o período necessário (índice em "date"), e só as colunas usadas
+    const [transactions, paidBills] = await Promise.all([
+      prisma.financialTransaction.findMany({
+        where: { date: { gte: since } },
+        select: { amount: true, type: true, date: true },
+      }),
+      prisma.bill.aggregate({
+        where: { status: 'Pago', dueDate: { gte: startOfMonth } },
+        _sum: { amount: true },
+      }),
+    ]);
+
+    const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    const revenueByDay = new Map<string, number>();
+    const expenseByDay = new Map<string, number>();
 
     let dailyRevenue = 0;
     let monthlyRevenue = 0;
@@ -71,24 +93,34 @@ export async function getSummary(_req: Request, res: Response) {
 
     for (const t of transactions) {
       const tDate = new Date(t.date);
-      const isIncome = t.type.toLowerCase().includes('receita') || t.type.toLowerCase() === 'income';
-      if (isIncome) {
+      const income = isIncomeType(t.type);
+      if (income) {
         if (tDate >= startOfDay) dailyRevenue += t.amount;
         if (tDate >= startOfMonth) monthlyRevenue += t.amount;
-      } else {
-        if (tDate >= startOfMonth) monthlyExpenses += t.amount;
+      } else if (tDate >= startOfMonth) {
+        monthlyExpenses += t.amount;
+      }
+      if (tDate >= startOfHistory) {
+        const map = income ? revenueByDay : expenseByDay;
+        map.set(dayKey(tDate), (map.get(dayKey(tDate)) || 0) + t.amount);
       }
     }
 
-    // Include paid bills in monthly expenses
-    for (const b of bills) {
-      if (b.status === 'Pago' && new Date(b.dueDate) >= startOfMonth) {
-        monthlyExpenses += b.amount;
-      }
-    }
+    // Contas pagas no mês entram nas despesas
+    monthlyExpenses += paidBills._sum.amount || 0;
 
     const commissionsDue = monthlyRevenue * 0.15;
     const netProfit = monthlyRevenue - monthlyExpenses - commissionsDue;
+
+    // Histórico real dos últimos 7 dias (antes eram valores fixos no código)
+    const revenueHistory: Array<{ date: string; value: number }> = [];
+    const expenseHistory: Array<{ date: string; value: number }> = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const label = i === 0 ? 'Hoje' : `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+      revenueHistory.push({ date: label, value: revenueByDay.get(dayKey(d)) || 0 });
+      expenseHistory.push({ date: label, value: expenseByDay.get(dayKey(d)) || 0 });
+    }
 
     res.json({
       dailyRevenue,
@@ -96,27 +128,11 @@ export async function getSummary(_req: Request, res: Response) {
       monthlyExpenses,
       commissionsDue,
       netProfit,
-      revenueHistory: [
-        { date: '03/07', value: 620.0 },
-        { date: '04/07', value: 810.0 },
-        { date: '05/07', value: 540.0 },
-        { date: '06/07', value: 900.0 },
-        { date: '07/07', value: 750.0 },
-        { date: '08/07', value: 1150.0 },
-        { date: 'Hoje', value: dailyRevenue > 0 ? dailyRevenue : 350.0 },
-      ],
-      expenseHistory: [
-        { date: '03/07', value: 80.0 },
-        { date: '04/07', value: 150.0 },
-        { date: '05/07', value: 200.0 },
-        { date: '06/07', value: 90.0 },
-        { date: '07/07', value: 130.0 },
-        { date: '08/07', value: 350.0 },
-        { date: 'Hoje', value: monthlyExpenses > 0 ? monthlyExpenses / 10 : 80.0 },
-      ],
+      revenueHistory,
+      expenseHistory,
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -146,7 +162,7 @@ export async function listBills(_req: Request, res: Response) {
     }));
     res.json(formatted);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -186,7 +202,7 @@ export async function createBill(req: Request, res: Response) {
       discount: 0.0,
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -237,7 +253,7 @@ export async function updateBill(req: Request, res: Response) {
       discount: 0.0,
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -246,7 +262,7 @@ export async function deleteBill(req: Request, res: Response) {
     await prisma.bill.delete({ where: { id: req.params.id } });
     res.json({ message: 'Conta removida com sucesso' });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -277,7 +293,7 @@ export async function getActiveCashShift(_req: Request, res: Response) {
     if (!shift) return res.json(null);
     res.json(formatShift(shift));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -288,7 +304,7 @@ export async function listCashShifts(_req: Request, res: Response) {
     });
     res.json(shifts.map(formatShift));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -305,7 +321,7 @@ export async function openCashShift(req: Request, res: Response) {
     });
     res.status(201).json(formatShift(shift));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -335,7 +351,7 @@ export async function closeCashShift(req: Request, res: Response) {
     });
     res.json(formatShift(shift));
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -368,7 +384,7 @@ export async function addCashMovement(req: Request, res: Response) {
       user: movement.responsible,
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
@@ -392,7 +408,7 @@ export async function getCashMovements(req: Request, res: Response) {
       })),
     );
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    return handleSafeError(res, error);
   }
 }
 
