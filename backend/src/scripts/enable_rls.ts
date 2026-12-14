@@ -17,6 +17,8 @@ const tables = [
   'ClubMember',
   'CashMovement',
   'Branch',
+  'PhoneOtp',
+  'BotSession',
 ];
 
 async function enableRLS() {

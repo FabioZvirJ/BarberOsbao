@@ -9,14 +9,22 @@ datasource db {
 }
 
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  password  String
-  name      String?
-  phone     String?
-  role      String   @default("client") // "client" | "admin" | "barber"
-  avatarUrl String?
-  createdAt DateTime @default(now())
+  id                  String    @id @default(cuid())
+  email               String    @unique
+  password            String
+  name                String?
+  phone               String?
+  role                String    @default("client") // "client" | "admin" | "barber"
+  avatarUrl           String?
+  // Incrementado ao trocar senha/perfil ou excluir: invalida JWTs já emitidos
+  tokenVersion        Int       @default(0)
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  createdAt           DateTime  @default(now())
+
+  appointments Appointment[]
+
+  @@index([phone])
 }
 
 model Client {
@@ -33,6 +41,9 @@ model Client {
   status       String   @default("active")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+
+  @@index([phone])
+  @@index([createdAt])
 }
 
 model Employee {
@@ -54,6 +65,8 @@ model Employee {
   branch          Branch?  @relation(fields: [branchId], references: [id])
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+
+  @@index([branchId])
 }
 
 model Service {
@@ -70,6 +83,9 @@ model Service {
   branchId        String?
   branch          Branch?  @relation(fields: [branchId], references: [id])
   createdAt       DateTime @default(now())
+
+  @@index([branchId])
+  @@index([name])
 }
 
 model Category {
@@ -110,6 +126,8 @@ model StockMovement {
   date        String
   responsible String?
   createdAt   DateTime @default(now())
+
+  @@index([createdAt])
 }
 
 model Plan {
@@ -139,7 +157,16 @@ model Appointment {
   notes        String?
   branchId     String?
   branch       Branch?  @relation(fields: [branchId], references: [id])
+  // Dono do agendamento (cliente logado). Nulo para agendamentos de balcão/bot.
+  userId       String?
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   createdAt    DateTime @default(now())
+
+  @@index([dateTime])
+  @@index([branchId, dateTime])
+  @@index([barberName, dateTime])
+  @@index([userId])
+  @@index([clientPhone])
 }
 
 model FinancialTransaction {
@@ -152,6 +179,9 @@ model FinancialTransaction {
   paymentMethod String   @default("Pix")
   status        String   @default("Confirmado")
   createdAt     DateTime @default(now())
+
+  @@index([type, date])
+  @@index([date])
 }
 
 model Bill {
@@ -163,6 +193,8 @@ model Bill {
   status      String   @default("Pendente")
   recipient   String?
   createdAt   DateTime @default(now())
+
+  @@index([status, dueDate])
 }
 
 model CashShift {
@@ -175,6 +207,8 @@ model CashShift {
   difference    Float     @default(0.0)
   status        String    @default("Aberto")
   createdAt     DateTime  @default(now())
+
+  @@index([status])
 }
 
 model ClubBenefit {
@@ -208,25 +242,47 @@ model CashMovement {
   time        String?
   date        DateTime @default(now())
   createdAt   DateTime @default(now())
+
+  @@index([cashShiftId])
 }
 
 model Branch {
-  id           String        @id @default(cuid())
-  slug         String        @unique
+  id           String   @id @default(cuid())
+  slug         String   @unique
   name         String
   address      String
   neighborhood String?
-  city         String        @default("Mallet")
-  state        String        @default("PR")
+  city         String   @default("Mallet")
+  state        String   @default("PR")
   phone        String?
   avatarUrl    String?
-  active       Boolean       @default(true)
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   employees    Employee[]
   services     Service[]
   appointments Appointment[]
 }
 
+// Códigos de login por celular (OTP). Guardamos só o HMAC do código.
+model PhoneOtp {
+  id         String    @id @default(cuid())
+  phone      String
+  codeHash   String
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
 
+  @@index([phone, createdAt])
+}
+
+// Estado da conversa do bot do WhatsApp (sobrevive a restart e funciona com várias instâncias)
+model BotSession {
+  phone     String   @id
+  data      String
+  updatedAt DateTime @updatedAt
+
+  @@index([updatedAt])
+}
